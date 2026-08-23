@@ -301,6 +301,8 @@ ElementReaction.builder(aura, trigger, ReactionType.NOVA)
 /tcdex affinity show
 ```
 
+激活的元素共鸣会显示在 **Buff HUD** 左侧（紫色“共鸣·xxx”条目）。
+
 附属 Mod API：
 
 ```java
@@ -316,7 +318,8 @@ List<AffinityResonanceManager.ActiveResonance> list =
 - 通过攻击 / 反应 / 击杀 / 爆发 / 破盾获得该元素经验
 - 经验足够后解锁节点
 - 节点提供：反应伤害、状态时长、能量获取、连携贡献、破盾效率、爆发灌注时长加成
-- 未注册专属树的动态元素使用通用树
+- 11 个内置元素拥有专属精通树，节点名称与定位各不相同
+- 动态元素未注册专属树时使用通用树
 
 命令：
 
@@ -331,7 +334,7 @@ API：
 ```java
 TcdexMasteryAPI.getXp(player, element);
 TcdexMasteryAPI.addXp(player, element, 10);
-TcdexMasteryAPI.unlockNode(player, element, "_offense_1");
+TcdexMasteryAPI.unlockNode(player, element, "solar_offense_1");
 TcdexMasteryAPI.getTree(element);
 ```
 
@@ -346,6 +349,30 @@ TcdexMasteryAPI.getTree(element);
 | 释放爆发 | 15 |
 | 打破护盾 | 12 |
 
+
+### 精通树 JSON 自定义
+
+将 JSON 放入 `config/tcdex-mastery/*.json`：
+
+```json
+{
+  "element": "solar",
+  "nodes": [
+    {
+      "id": "solar_custom_1",
+      "branch": "OFFENSE",
+      "tier": 1,
+      "name": "自定义烈日精通",
+      "description": "烈日反应伤害 +8%",
+      "bonus": "REACTION_DAMAGE",
+      "value": 0.08,
+      "xpCost": 50
+    }
+  ]
+}
+```
+
+JSON 加载后会用 `nodes` 覆盖该元素当前精通树，适合附属 Mod / 整合包定制。
 
 ### 调试指令
 

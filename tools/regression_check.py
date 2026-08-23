@@ -67,7 +67,7 @@ def main():
     check("网络包无元素 ordinal 编码", not ordinal_element)
 
     proto = (net_dir / "PacketHandler.java").read_text(encoding="utf-8", errors="ignore")
-    check("协议版本为 4", 'PROTOCOL_VERSION = "4"' in proto)
+    check("协议版本为 5", 'PROTOCOL_VERSION = "5"' in proto)
 
     # 4. ElementalDamageSource 接入
     eds = MAIN / "org/tp/tcdex/damage/ElementalDamageSource.java"
@@ -149,6 +149,11 @@ def main():
           and "AffinityResonanceManager.getShieldEfficiencyMultiplier(player)" in (MAIN / "org/tp/tcdex/event/ElementalDamageEvents.java").read_text(encoding="utf-8", errors="ignore"))
     affinity_api = (MAIN / "org/tp/tcdex/api/TcdexAffinityAPI.java").read_text(encoding="utf-8", errors="ignore")
     check("元素共鸣 API 已暴露", "getActiveResonances" in affinity_api and "getActiveResonanceIds" in affinity_api)
+    check("共鸣/精通表现已接入", "playActivationEffect" in resonance
+          and "playUnlockEffect" in (MAIN / "org/tp/tcdex/mastery/ElementMasteryManager.java").read_text(encoding="utf-8", errors="ignore"))
+    mastery_json = (MAIN / "org/tp/tcdex/mastery/MasteryJsonLoader.java").read_text(encoding="utf-8", errors="ignore")
+    check("精通树 JSON 自定义已实现", "MasteryJsonLoader" in mastery_json
+          and "registerTree" in mastery_json and "MasteryBonusType.valueOf" in mastery_json)
 
     # 5.12 元素精通树
     mastery_dir = MAIN / "org/tp/tcdex/mastery"
@@ -158,7 +163,8 @@ def main():
     check("元素精通树核心已实现",
           all(x in mastery for x in ["addXp", "unlockNode", "getReactionDamageMultiplier", "getEnergyGainMultiplier",
                                      "getChainContributionMultiplier", "getShieldEfficiencyMultiplier", "getBurstDurationMultiplier"])
-          and "registerTree" in tree and "getTree" in tree and "record ElementMasteryNode" in node)
+          and "registerTree" in tree and "getTree" in tree and "record ElementMasteryNode" in node
+          and "DEDICATED_NAMES" in tree and "createDedicatedTree" in tree)
     api_mastery = (MAIN / "org/tp/tcdex/api/TcdexMasteryAPI.java").read_text(encoding="utf-8", errors="ignore")
     check("元素精通树 API 已暴露", "TcdexMasteryAPI" in api_mastery and "unlockNode" in api_mastery and "getTree" in api_mastery)
     check("元素精通树已接入战斗系统",
@@ -166,6 +172,13 @@ def main():
           and "ElementMasteryManager.getEnergyGainMultiplier(player" in (MAIN / "org/tp/tcdex/energy/ElementEnergyManager.java").read_text(encoding="utf-8", errors="ignore")
           and "ElementMasteryManager.getChainContributionMultiplier(player" in (MAIN / "org/tp/tcdex/chain/ChainManager.java").read_text(encoding="utf-8", errors="ignore")
           and "ElementMasteryManager.getShieldEfficiencyMultiplier(player" in (MAIN / "org/tp/tcdex/event/ElementalDamageEvents.java").read_text(encoding="utf-8", errors="ignore"))
+
+    # 5.13 共鸣 HUD
+    packet = (MAIN / "org/tp/tcdex/network/PlayerStateSyncPacket.java").read_text(encoding="utf-8", errors="ignore")
+    buff_hud = (MAIN / "org/tp/tcdex/hud/TcdexBuffHud.java").read_text(encoding="utf-8", errors="ignore")
+    shield_events = (MAIN / "org/tp/tcdex/shield/PlayerShieldEvents.java").read_text(encoding="utf-8", errors="ignore")
+    check("共鸣 HUD 同步已接入",
+          "resonanceNames" in packet and "syncResonances" in buff_hud and "AffinityResonanceManager.getActive(player)" in shield_events)
 
     # 6. 新元素权重池刷新
     em = (MAIN / "org/tp/tcdex/element/ElementManager.java").read_text(encoding="utf-8", errors="ignore")

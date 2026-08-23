@@ -1,6 +1,10 @@
 package org.tp.tcdex.mastery;
 
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
 import org.tp.tcdex.element.Element;
 
@@ -90,6 +94,20 @@ public final class ElementMasteryManager {
         }
         player.getPersistentData().remove(XP_PREFIX + element.getId());
         player.getPersistentData().remove(UNLOCKED_PREFIX + element.getId());
+    }
+
+    /** 解锁精通节点后的表现反馈（服务端） */
+    public static void playUnlockEffect(Player player, Element element) {
+        if (player == null || element == null || player.level().isClientSide) {
+            return;
+        }
+        if (player.level() instanceof ServerLevel serverLevel) {
+            serverLevel.sendParticles(ParticleTypes.ENCHANT,
+                    player.getX(), player.getY() + 1.0, player.getZ(),
+                    24, 0.4, 0.5, 0.4, 0.05);
+            serverLevel.playSound(null, player.getX(), player.getY(), player.getZ(),
+                    SoundEvents.ENCHANTMENT_TABLE_USE, SoundSource.PLAYERS, 0.8F, 1.1F);
+        }
     }
 
     // ===== 加成汇总 =====

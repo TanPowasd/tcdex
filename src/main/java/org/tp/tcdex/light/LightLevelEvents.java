@@ -490,6 +490,7 @@ public class LightLevelEvents {
                                                         return 0;
                                                     }
                                                     PlayerAffinityCapability.get(player).ifPresent(a -> a.setPrimary(element));
+                                                    AffinityResonanceManager.playActivationEffect(player);
                                                     ctx.getSource().sendSuccess(() -> Component.literal("[亲和] 主亲和已设为 " + element.getId()), true);
                                                     return 1;
                                                 })
@@ -508,6 +509,7 @@ public class LightLevelEvents {
                                                             }
                                                             List<Element> secondary = List.of(e1, e2);
                                                             PlayerAffinityCapability.get(player).ifPresent(a -> a.setSecondary(secondary));
+                                                            AffinityResonanceManager.playActivationEffect(player);
                                                             ctx.getSource().sendSuccess(() -> Component.literal("[亲和] 辅助亲和已设置"), true);
                                                             return 1;
                                                         })
@@ -581,6 +583,7 @@ public class LightLevelEvents {
                                                             }
                                                             boolean ok = ElementMasteryManager.unlockNode(player, element, nodeId);
                                                             if (ok) {
+                                                                ElementMasteryManager.playUnlockEffect(player, element);
                                                                 ctx.getSource().sendSuccess(() -> Component.literal("[精通] 已解锁 " + nodeId), true);
                                                             } else {
                                                                 ctx.getSource().sendFailure(Component.literal("[精通] 无法解锁（经验不足或节点不存在）"));

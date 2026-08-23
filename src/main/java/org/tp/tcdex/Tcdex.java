@@ -90,6 +90,7 @@ public class Tcdex {
         org.tp.tcdex.chain.ChainJsonLoader.loadAll();
         // 加载 config/tcdex-elements/*.json 自定义元素
         org.tp.tcdex.element.CustomElementJsonLoader.loadAll();
+        org.tp.tcdex.mastery.MasteryJsonLoader.loadAll();
 
         org.tp.tcdex.integration.IntegrationManager.fireCommonSetup(event);
     }

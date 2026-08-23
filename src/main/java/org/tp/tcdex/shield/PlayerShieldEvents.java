@@ -17,6 +17,7 @@ import org.tp.tcdex.energy.ElementEnergyManager;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.network.PacketHandler;
+import org.tp.tcdex.affinity.AffinityResonanceManager;
 import org.tp.tcdex.network.PlayerStateSyncPacket;
 
 import java.util.HashSet;
@@ -200,6 +201,9 @@ public class PlayerShieldEvents {
                         ElementEnergyManager.MAX_ENERGY,
                         ElementEnergyManager.getRechargeEfficiency(player),
                         burstElementId,
-                        IElementalEntity.of(player).getAllElementStates()));
+                        IElementalEntity.of(player).getAllElementStates(),
+                        AffinityResonanceManager.getActive(player).stream()
+                                .map(r -> r.name())
+                                .toList()));
     }
 }

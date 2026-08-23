@@ -1,5 +1,9 @@
 package org.tp.tcdex.affinity;
 
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
 import org.tp.tcdex.element.Element;
 import org.tp.tcdex.element.ElementCategory;
@@ -61,6 +65,20 @@ public final class AffinityResonanceManager {
         DEFINITIONS.add(new Definition(id, name, description,
                 (primary, secondary) -> matcher.test(primary, secondary),
                 reactionDamage, energyGain, chainContribution, statusDuration, shieldEfficiency));
+    }
+
+    /** 设置亲和后播放共鸣激活反馈（服务端） */
+    public static void playActivationEffect(Player player) {
+        if (player == null || player.level().isClientSide) {
+            return;
+        }
+        if (player.level() instanceof ServerLevel serverLevel) {
+            serverLevel.sendParticles(ParticleTypes.FIREWORK,
+                    player.getX(), player.getY() + 1.0, player.getZ(),
+                    30, 0.4, 0.5, 0.4, 0.08);
+            serverLevel.playSound(null, player.getX(), player.getY(), player.getZ(),
+                    SoundEvents.BEACON_POWER_SELECT, SoundSource.PLAYERS, 0.8F, 1.2F);
+        }
     }
 
     /** 获取玩家当前激活的全部元素共鸣 */

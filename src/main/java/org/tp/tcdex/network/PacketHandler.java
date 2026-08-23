@@ -10,7 +10,7 @@ import org.tp.tcdex.Tcdex;
  */
 public final class PacketHandler {
 
-    private static final String PROTOCOL_VERSION = "4";
+    private static final String PROTOCOL_VERSION = "5";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Tcdex.MODID, "main"),

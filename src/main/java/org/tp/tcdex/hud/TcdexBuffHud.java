@@ -50,6 +50,9 @@ public class TcdexBuffHud {
     /** 玩家元素状态 */
     private static final Map<Element, ElementStatus> ELEMENT_STATES = new HashMap<>();
 
+    /** 当前激活的元素共鸣名称（服务端同步） */
+    private static final List<String> RESONANCE_NAMES = new ArrayList<>();
+
     /** 整体缩放（图标 + 文字一起缩小） */
     private static final float SCALE = 0.7f;
     /** 图标色块尺寸 */
@@ -84,6 +87,14 @@ public class TcdexBuffHud {
         transActiveTicks = transActive;
         ELEMENT_STATES.clear();
         ELEMENT_STATES.putAll(elementStates);
+    }
+
+    /** 同步当前激活的元素共鸣 */
+    public static void syncResonances(java.util.List<String> resonanceNames) {
+        RESONANCE_NAMES.clear();
+        if (resonanceNames != null) {
+            RESONANCE_NAMES.addAll(resonanceNames);
+        }
     }
 
     /** 一条 HUD 状态 */
@@ -199,6 +210,12 @@ public class TcdexBuffHud {
                                 (int) transLight, (int) transDark),
                         0xFF9BD9FF, "", GROUP_CHARGE));
             }
+        }
+
+        // ===== 元素共鸣 =====
+        for (String resonance : RESONANCE_NAMES) {
+            entries.add(new BuffEntry(Component.literal("共鸣·" + resonance),
+                    0xFFB455FF, "", GROUP_BUFF));
         }
 
         // ===== 玩家元素状态 =====

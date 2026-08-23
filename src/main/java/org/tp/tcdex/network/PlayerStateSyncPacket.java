@@ -37,6 +37,7 @@ public class PlayerStateSyncPacket {
     private final float rechargeEfficiency;
     private final String burstElementId;  // 当前爆发元素 id，空串=无
     private final Map<Element, ElementStatus> elementStates;
+    private final java.util.List<String> resonanceNames;
 
     public PlayerStateSyncPacket(float shield, float maxShield,
                                  int eagerBuffTicks, int eagerCooldownTicks,
@@ -44,7 +45,8 @@ public class PlayerStateSyncPacket {
                                  int devourTicks,
                                  float transLight, float transDark, int transActiveTicks,
                                  float elementEnergy, float elementMaxEnergy, float rechargeEfficiency, String burstElementId,
-                                 Map<Element, ElementStatus> elementStates) {
+                                 Map<Element, ElementStatus> elementStates,
+                                 java.util.List<String> resonanceNames) {
         this.shield = shield;
         this.maxShield = maxShield;
         this.eagerBuffTicks = eagerBuffTicks;
@@ -62,6 +64,7 @@ public class PlayerStateSyncPacket {
         this.rechargeEfficiency = rechargeEfficiency;
         this.burstElementId = burstElementId;
         this.elementStates = elementStates;
+        this.resonanceNames = resonanceNames == null ? java.util.List.of() : java.util.List.copyOf(resonanceNames);
     }
 
     public static void encode(PlayerStateSyncPacket msg, FriendlyByteBuf buf) {
@@ -86,6 +89,10 @@ public class PlayerStateSyncPacket {
             buf.writeUtf(entry.getKey().getId());
             buf.writeFloat(entry.getValue().stacks);
             buf.writeInt(entry.getValue().duration);
+        }
+        buf.writeByte(msg.resonanceNames.size());
+        for (String name : msg.resonanceNames) {
+            buf.writeUtf(name);
         }
     }
 
@@ -116,11 +123,16 @@ public class PlayerStateSyncPacket {
                 states.put(element, new ElementStatus(stacks, duration));
             }
         }
+        java.util.List<String> resonances = new java.util.ArrayList<>();
+        int resonanceCount = buf.readByte();
+        for (int i = 0; i < resonanceCount; i++) {
+            resonances.add(buf.readUtf());
+        }
         return new PlayerStateSyncPacket(shield, maxShield, eagerBuffTicks, eagerCooldownTicks,
                 apMode, apForbidden, apSinTicks, apCombo, devourTicks,
                 transLight, transDark, transActiveTicks,
                 elementEnergy, elementMaxEnergy, rechargeEfficiency, burstElementId,
-                states);
+                states, resonances);
     }
 
     public static void handle(PlayerStateSyncPacket msg, Supplier<NetworkEvent.Context> ctx) {
@@ -131,6 +143,7 @@ public class PlayerStateSyncPacket {
                     msg.devourTicks,
                     msg.transLight, msg.transDark, msg.transActiveTicks,
                     msg.elementStates);
+            TcdexBuffHud.syncResonances(msg.resonanceNames);
             ElementEnergyHud.sync(msg.elementEnergy, msg.elementMaxEnergy,
                     msg.rechargeEfficiency, org.tp.tcdex.element.ElementManager.parseElement(msg.burstElementId));
         });
