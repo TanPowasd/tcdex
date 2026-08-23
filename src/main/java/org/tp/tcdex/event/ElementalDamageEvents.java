@@ -19,13 +19,14 @@ import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.artifact.ArtifactManager;
 import org.tp.tcdex.api.TcdexChainRegistry;
+import org.tp.tcdex.affinity.ElementAffinityManager;
 import org.tp.tcdex.chain.ElementActionType;
 import org.tp.tcdex.chain.ElementCombatEvents;
 import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.debug.TcdexDebug;
 import org.tp.tcdex.echo.ElementalEchoManager;
 import org.tp.tcdex.element.ElementManager;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.shield.PrismShieldConfig;
@@ -34,6 +35,7 @@ import java.util.List;
 import java.util.Locale;
 
 import javax.annotation.Nullable;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 伤害类型体系（命运2：动能武器 vs 元素武器 + 元素护盾破盾）。
@@ -93,7 +95,7 @@ public class ElementalDamageEvents {
         // 棱镜共鸣固定棱镜伤害（专属来源，与元素充能互斥；若经命令强加两者，棱镜共鸣优先）
         // 五项之力每次攻击随机元素（与元素充能互斥，权重遵循配置；命中施加对应元素状态）
         ItemStack toolStack = null;
-        ElementType element = null;
+        Element element = null;
         boolean fiveForces = false;
         if (TinkersBridgeHolder.isAvailable()) {
             var bridge = TinkersBridgeHolder.get();
@@ -103,7 +105,7 @@ public class ElementalDamageEvents {
                 }
                 if (bridge.hasModifier(stack, "prism_resonance")) {
                     toolStack = stack;
-                    element = ElementType.PRISM;
+                    element = Elements.PRISM;
                     break;
                 }
                 if (bridge.hasModifier(stack, "elemental")) {
@@ -121,6 +123,11 @@ public class ElementalDamageEvents {
                     toolStack = stack;
                 }
             }
+        }
+
+        // 元素亲和：玩家对亲和元素的伤害加成（近战/远程统一）
+        if (element != null) {
+            event.setAmount(event.getAmount() * ElementAffinityManager.getDamageMultiplier(player, element));
         }
 
         // 连携系统：元素武器攻击计入玩家连携链
@@ -146,7 +153,7 @@ public class ElementalDamageEvents {
         if (targetData.getShieldAmount() > 0 && targetData.getShieldElement() != null) {
             // 棱镜盾（Boss 专属，吸收型）：伤害被盾完全吸收，破盾前打不到血量；
             // 磨损效率 棱镜 ×2 / 其他元素 ×0.5 / 动能 ×0.1
-            if (targetData.getShieldElement() == ElementType.PRISM) {
+            if (Elements.PRISM.equals(targetData.getShieldElement())) {
                 handlePrismShield(event, target, targetData, player, toolStack, element);
                 return;
             }
@@ -188,11 +195,11 @@ public class ElementalDamageEvents {
 
     /** 护盾结算：按匹配效率扣盾（可被元素攻击 hook 调整），打穿则破盾爆炸 + 溢出伤害回灌 */
     private static void handleShield(LivingHurtEvent event, LivingEntity target, IElementalEntity targetData,
-                                     Player player, ItemStack tool, ElementType attackElement) {
-        ElementType shieldElement = targetData.getShieldElement();
+                                     Player player, ItemStack tool, Element attackElement) {
+        Element shieldElement = targetData.getShieldElement();
         // 棱镜攻击特殊：对所有元素护盾按匹配效率（×2）
         float efficiency;
-        if (attackElement == ElementType.PRISM) {
+        if (Elements.PRISM.equals(attackElement)) {
             efficiency = MATCH_EFFICIENCY;
         } else {
             // 使用可配置的克制/反克制倍率表
@@ -231,7 +238,7 @@ public class ElementalDamageEvents {
             // 元素使徒：护盾层数 > 0 时，破碎后立即生成下一层随机元素盾
             if (targetData.getShieldLayers() > 0) {
                 targetData.setShieldLayers(targetData.getShieldLayers() - 1);
-                ElementType nextShield = ElementManager.rollShieldElement(target.getRandom());
+                Element nextShield = ElementManager.rollShieldElement(target.getRandom());
                 targetData.setShield(nextShield, target.getMaxHealth() * 0.5f);
             }
             if (TcdexDebug.isElementalEnabled()) {
@@ -261,10 +268,10 @@ public class ElementalDamageEvents {
      * 元素攻击保留（分配时固化，与护盾状态无关）。
      */
     private static void handlePrismShield(LivingHurtEvent event, LivingEntity target, IElementalEntity targetData,
-                                          Player player, ItemStack tool, ElementType attackElement) {
+                                          Player player, ItemStack tool, Element attackElement) {
         // 磨损效率（配置化）：棱镜匹配；动能；其他元素
         float efficiency;
-        if (attackElement == ElementType.PRISM) {
+        if (Elements.PRISM.equals(attackElement)) {
             efficiency = PrismShieldConfig.getMatchEfficiency();
         } else if (attackElement == null) {
             efficiency = PrismShieldConfig.getKineticEfficiency();
@@ -273,8 +280,8 @@ public class ElementalDamageEvents {
         }
         // 破盾效率 hook 联动：元素攻击走 ELEMENTAL_ATTACK，动能攻击走 KINETIC_ATTACK
         efficiency = attackElement == null
-                ? dispatchKineticShieldEfficiency(tool, ElementType.PRISM, efficiency)
-                : dispatchShieldEfficiency(tool, ElementType.PRISM, efficiency);
+                ? dispatchKineticShieldEfficiency(tool, Elements.PRISM, efficiency)
+                : dispatchShieldEfficiency(tool, Elements.PRISM, efficiency);
 
         float amount = event.getAmount();
         event.setCanceled(true);
@@ -286,7 +293,7 @@ public class ElementalDamageEvents {
         // 伤害打入护盾（按效率磨损），返回溢出。
         // permanent = 棱镜伤害打穿 → 清除护盾元素，永久失效（不再回复）；
         // 非棱镜伤害打穿 → 保留护盾元素，脱战回复可重新长满。
-        boolean prismAttack = attackElement == ElementType.PRISM;
+        boolean prismAttack = Elements.PRISM.equals(attackElement);
         float overflow = targetData.consumeShield(amount * efficiency, prismAttack);
         if (overflow > 0) {
             // 连携系统：元素破盾计入玩家连携链
@@ -295,8 +302,8 @@ public class ElementalDamageEvents {
             }
             // 破盾：爆炸 + 目标获得棱镜状态（破盾 hook 可调整爆炸伤害/触发联动）；元素攻击保留（分配时固化）
             float breakDamage = target.getMaxHealth() * BREAK_HEALTH_PERCENT;
-            breakDamage = dispatchShieldBreak(tool, target, ElementType.PRISM, breakDamage, player);
-            shieldBreak(target, ElementType.PRISM, breakDamage);
+            breakDamage = dispatchShieldBreak(tool, target, Elements.PRISM, breakDamage, player);
+            shieldBreak(target, Elements.PRISM, breakDamage);
             // 破盾那击：溢出伤害按效率折算回真实值，以攻击类型结算（破盾后伤害才能打到血量）
             target.hurt(attackSource(player, attackElement), overflow / efficiency);
             if (TcdexDebug.isElementalEnabled()) {
@@ -318,7 +325,7 @@ public class ElementalDamageEvents {
     }
 
     /** 元素攻击 hook 派发：工具上所有词条链式调整元素伤害 */
-    private static float dispatchElementalDamage(ItemStack tool, ElementType element, float amount) {
+    private static float dispatchElementalDamage(ItemStack tool, Element element, float amount) {
         if (tool == null || !TinkersBridgeHolder.isAvailable()) {
             return amount;
         }
@@ -326,7 +333,7 @@ public class ElementalDamageEvents {
     }
 
     /** 元素攻击 hook 派发：工具上所有词条链式调整护盾破盾效率 */
-    private static float dispatchShieldEfficiency(ItemStack tool, ElementType shieldElement, float efficiency) {
+    private static float dispatchShieldEfficiency(ItemStack tool, Element shieldElement, float efficiency) {
         if (tool == null || !TinkersBridgeHolder.isAvailable()) {
             return efficiency;
         }
@@ -342,7 +349,7 @@ public class ElementalDamageEvents {
     }
 
     /** 动能攻击 hook 派发：工具上所有词条链式调整动能破盾效率 */
-    private static float dispatchKineticShieldEfficiency(ItemStack tool, ElementType shieldElement, float efficiency) {
+    private static float dispatchKineticShieldEfficiency(ItemStack tool, Element shieldElement, float efficiency) {
         if (tool == null || !TinkersBridgeHolder.isAvailable()) {
             return efficiency;
         }
@@ -350,7 +357,7 @@ public class ElementalDamageEvents {
     }
 
     /** 破盾 hook 派发：工具上词条链式调整破盾爆炸伤害 + 触发破盾回调 */
-    private static float dispatchShieldBreak(ItemStack tool, LivingEntity target, ElementType shieldElement,
+    private static float dispatchShieldBreak(ItemStack tool, LivingEntity target, Element shieldElement,
                                              float damage, @Nullable Player attacker) {
         if (tool == null || !TinkersBridgeHolder.isAvailable()) {
             return damage;
@@ -361,15 +368,18 @@ public class ElementalDamageEvents {
     }
 
     /** 破盾演出：AOE 爆炸（吃护盾元素抗性）+ 目标获得护盾元素状态（50 层）。只影响非玩家实体（命运2：破盾爆炸不伤玩家） */
-    public static void shieldBreak(LivingEntity target, ElementType shieldElement, float baseDamage) {
+    public static void shieldBreak(LivingEntity target, Element shieldElement, float baseDamage) {
         Level level = target.level();
         float damage = baseDamage * ElementManager.getResistance(target, shieldElement);
+        // 动能护盾破碎 → 动能伤害爆炸；元素护盾破碎 → 对应元素伤害爆炸
         DamageSource source = ModDamageSources.element(target, shieldElement);
         for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, target.getBoundingBox().inflate(BREAK_RADIUS), e -> e != target && e.isAlive() && !(e instanceof Player))) {
             entity.hurt(source, damage);
         }
-        // 目标获得护盾元素状态（半层，可配合关键词联动）
-        IElementalEntity.of(target).addElementState(shieldElement, 50, 100);
+        // 目标获得护盾元素状态（半层，可配合关键词联动）；动能无元素状态语义，跳过
+        if (!Elements.KINETIC.equals(shieldElement)) {
+            IElementalEntity.of(target).addElementState(shieldElement, 50, 100);
+        }
 
         level.playSound(null, target.getX(), target.getY(), target.getZ(), SoundEvents.GENERIC_EXPLODE, SoundSource.HOSTILE, 0.8F, 1.4F);
         if (level instanceof ServerLevel serverLevel) {
@@ -378,7 +388,7 @@ public class ElementalDamageEvents {
     }
 
     /** 攻击伤害源：有元素词条 → 元素伤害；否则 → 动能伤害 */
-    private static DamageSource attackSource(Player player, ElementType element) {
+    private static DamageSource attackSource(Player player, Element element) {
         return element != null ? ModDamageSources.element(player, element) : ModDamageSources.kinetic(player);
     }
 

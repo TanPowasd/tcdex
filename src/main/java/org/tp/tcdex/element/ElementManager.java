@@ -5,7 +5,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.tp.tcdex.api.IElementShieldProvider;
 
-import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -24,24 +24,29 @@ import java.util.Map;
  */
 public final class ElementManager {
 
-    /** 元素环形克制表：每个元素克制下一个元素 */
-    private static final ElementType[] ELEMENT_CYCLE = {
-            ElementType.SOLAR,
-            ElementType.ARC,
-            ElementType.VOID,
-            ElementType.STASIS,
-            ElementType.STRAND,
-            ElementType.SINKSTAR,
-            ElementType.MISTFLOW
-    };
-
-    /** 元素充能随机权重（默认各 1，0 = 不会随机到该元素；棱镜/潮汐/月不可通过元素充能获得） */
-    private static final Map<ElementType, Integer> ELEMENT_WEIGHTS = new EnumMap<>(ElementType.class);
+    /**
+     * 元素充能随机权重（运行时权重表；资格来自注册表定义的 chargeable 标志，
+     * 权重可经 config 的 elementWeight* 调整）。
+     */
+    private static final Map<Element, Integer> ELEMENT_WEIGHTS = new HashMap<>();
 
     static {
-        for (ElementType type : ElementType.values()) {
-            ELEMENT_WEIGHTS.put(type, type == ElementType.PRISM || type == ElementType.TIDE || type == ElementType.MOON ? 0 : 1);
+        for (Element type : ElementRegistry.allElements()) {
+            ELEMENT_WEIGHTS.put(type, canBeCharged(type) ? 1 : 0);
         }
+    }
+
+    /**
+     * 该元素是否可以通过元素充能获得。
+     * <b>重构后</b>：读 {@link ElementRegistry} 定义中的 {@code chargeable} 标志——
+     * 月/水/棱镜/动能在定义中声明为 false；附属通过自定义元素定义同样参与本判定。
+     */
+    public static boolean canBeCharged(Element type) {
+        if (type == null) {
+            return false;
+        }
+        ElementDefinition definition = ElementRegistry.get(type);
+        return definition != null && definition.isChargeable();
     }
 
     /** 元素附着量自然衰减速度（每 tick 减少量；默认 0.01） */
@@ -50,20 +55,22 @@ public final class ElementManager {
     private ElementManager() {
     }
 
-    // ===== 元素克制 =====
+    // ===== 元素克制（数据来自注册表定义的 counter 字段） =====
 
-    public static ElementType getCounterElement(ElementType element) {
-        for (int i = 0; i < ELEMENT_CYCLE.length; i++) {
-            if (ELEMENT_CYCLE[i] == element) {
-                return ELEMENT_CYCLE[(i + 1) % ELEMENT_CYCLE.length];
-            }
-        }
-        return null;
+    /**
+     * 获取克制该元素的元素。
+     * <b>重构后</b>：环形克制链（烈日→电能→虚空→冰影→缚丝→落星→罡流→烈日）
+     * 由各元素定义的 {@code counter} 字段表达；月/水/棱镜/动能无克制位（返回 null）。
+     */
+    @javax.annotation.Nullable
+    public static Element getCounterElement(Element element) {
+        ElementDefinition definition = ElementRegistry.get(element);
+        return definition == null ? null : definition.getCounterElement();
     }
 
-    public static boolean isCounterElement(ElementType shield, ElementType attack) {
-        ElementType counter = getCounterElement(shield);
-        return counter != null && counter == attack;
+    public static boolean isCounterElement(Element shield, Element attack) {
+        Element counter = getCounterElement(shield);
+        return counter != null && counter.equals(attack);
     }
 
     // ===== 附着衰减 =====
@@ -78,11 +85,11 @@ public final class ElementManager {
 
     // ===== 元素 ID 解析 =====
 
-    public static ElementType parseElement(String id) {
+    public static Element parseElement(String id) {
         if (id == null || id.isEmpty()) {
             return null;
         }
-        for (ElementType type : ElementType.values()) {
+        for (Element type : ElementRegistry.allElements()) {
             if (type.getId().equals(id)) {
                 return type;
             }
@@ -96,11 +103,11 @@ public final class ElementManager {
         ElementResistanceManager.reload(entries);
     }
 
-    public static void registerResistance(String entityId, ElementType element, float multiplier) {
+    public static void registerResistance(String entityId, Element element, float multiplier) {
         ElementResistanceManager.registerResistance(entityId, element, multiplier);
     }
 
-    public static float getResistance(LivingEntity entity, ElementType element) {
+    public static float getResistance(LivingEntity entity, Element element) {
         return ElementResistanceManager.getResistance(entity, element);
     }
 
@@ -110,11 +117,11 @@ public final class ElementManager {
         ElementShieldManager.reloadShieldEfficiencyTable(entries);
     }
 
-    public static float getShieldEfficiency(ElementType shield, ElementType attack) {
+    public static float getShieldEfficiency(Element shield, Element attack) {
         return ElementShieldManager.getShieldEfficiency(shield, attack);
     }
 
-    public static void reloadShieldConfig(List<? extends String> blacklist, Map<ElementType, Integer> weights) {
+    public static void reloadShieldConfig(List<? extends String> blacklist, Map<Element, Integer> weights) {
         ElementShieldManager.reloadShieldConfig(blacklist, weights);
     }
 
@@ -122,7 +129,7 @@ public final class ElementManager {
         ElementShieldManager.registerShieldProvider(provider);
     }
 
-    public static ElementType getProviderShieldElement(LivingEntity entity) {
+    public static Element getProviderShieldElement(LivingEntity entity) {
         return ElementShieldManager.getProviderShieldElement(entity);
     }
 
@@ -142,19 +149,19 @@ public final class ElementManager {
         return ElementShieldManager.isShieldBlacklisted(entity);
     }
 
-    public static void setShieldWeight(ElementType element, int weight) {
+    public static void setShieldWeight(Element element, int weight) {
         ElementShieldManager.setShieldWeight(element, weight);
     }
 
-    public static Map<ElementType, Integer> getShieldWeights() {
+    public static Map<Element, Integer> getShieldWeights() {
         return ElementShieldManager.getShieldWeights();
     }
 
-    public static ElementType rollShieldElement(net.minecraft.util.RandomSource random) {
+    public static Element rollShieldElement(net.minecraft.util.RandomSource random) {
         return ElementShieldManager.rollShieldElement(random);
     }
 
-    public static ElementType rollShieldElement(net.minecraft.util.RandomSource random, ElementType boosted) {
+    public static Element rollShieldElement(net.minecraft.util.RandomSource random, Element boosted) {
         return ElementShieldManager.rollShieldElement(random, boosted);
     }
 
@@ -178,26 +185,45 @@ public final class ElementManager {
 
     // ===== 元素充能随机权重 =====
 
-    public static void reloadElementWeights(Map<ElementType, Integer> weights) {
+    public static void reloadElementWeights(Map<Element, Integer> weights) {
         ELEMENT_WEIGHTS.clear();
         if (weights != null && !weights.isEmpty()) {
             ELEMENT_WEIGHTS.putAll(weights);
         }
-        for (ElementType type : ElementType.values()) {
-            ELEMENT_WEIGHTS.putIfAbsent(type, type == ElementType.PRISM || type == ElementType.TIDE || type == ElementType.MOON ? 0 : 1);
+        for (Element type : ElementRegistry.allElements()) {
+            if (!canBeCharged(type)) {
+                ELEMENT_WEIGHTS.put(type, 0); // 硬排除：即使配置/API 传入也强制为 0
+            } else {
+                ELEMENT_WEIGHTS.putIfAbsent(type, 1);
+            }
         }
     }
 
-    public static void setElementWeight(ElementType element, int weight) {
-        ELEMENT_WEIGHTS.put(element, Math.max(0, weight));
+    public static void setElementWeight(Element element, int weight) {
+        if (element == null) {
+            return;
+        }
+        // 月/水/棱镜不可通过充能获得：权重恒为 0
+        ELEMENT_WEIGHTS.put(element, canBeCharged(element) ? Math.max(0, weight) : 0);
     }
 
-    public static Map<ElementType, Integer> getElementWeights() {
-        return new EnumMap<>(ELEMENT_WEIGHTS);
+    public static Map<Element, Integer> getElementWeights() {
+        return new HashMap<>(ELEMENT_WEIGHTS);
     }
 
-    public static ElementType rollElement(net.minecraft.util.RandomSource random) {
+    public static Element rollElement(net.minecraft.util.RandomSource random) {
         return ElementWeightHelper.weightedRoll(random, ELEMENT_WEIGHTS);
+    }
+
+    /** 新动态元素注册后刷新运行时不重复权重表（JSON/API 新建元素调用） */
+    public static void refreshDynamicElementPools() {
+        for (Element type : ElementRegistry.allElements()) {
+            if (!canBeCharged(type)) {
+                ELEMENT_WEIGHTS.put(type, 0);
+            } else {
+                ELEMENT_WEIGHTS.putIfAbsent(type, 1);
+            }
+        }
     }
 
     // ===== 通用 =====

@@ -7,7 +7,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.damage.ModDamageSources;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 
 /**
@@ -24,7 +24,7 @@ public class ElementalAdaptationEvents {
         if (target.level().isClientSide || target instanceof Player) {
             return;
         }
-        ElementType element = ModDamageSources.getElement(event.getSource());
+        Element element = ModDamageSources.getElement(event.getSource());
         if (element == null) {
             return;
         }

@@ -4,7 +4,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.tp.tcdex.chain.ElementActionType;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
 
@@ -17,7 +17,7 @@ import javax.annotation.Nullable;
 public interface ElementActionSource {
 
     /** 是否匹配本次元素行为 */
-    boolean matches(Player player, ItemStack stack, @Nullable LivingEntity target, ElementType element);
+    boolean matches(Player player, ItemStack stack, @Nullable LivingEntity target, Element element);
 
     /** 匹配时使用的连携行为类型 */
     ElementActionType getActionType();

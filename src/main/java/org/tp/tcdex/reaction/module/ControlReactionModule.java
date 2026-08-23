@@ -6,11 +6,12 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.reaction.ElementReaction;
 import org.tp.tcdex.reaction.ElementReactionModule;
 import org.tp.tcdex.reaction.ReactionContext;
 import org.tp.tcdex.reaction.ReactionEffects;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 控制类反应模块。
@@ -43,15 +44,15 @@ public class ControlReactionModule implements ElementReactionModule {
         target.setDeltaMovement(0, 0, 0);
         target.hurtMarked = true;
 
-        ElementType aura = effective.getAuraElement();
-        ElementType trigger = effective.getTriggerElement();
+        Element aura = effective.getAuraElement();
+        Element trigger = effective.getTriggerElement();
 
-        boolean sinkstarVoid = (aura == ElementType.SINKSTAR && trigger == ElementType.VOID)
-                || (aura == ElementType.VOID && trigger == ElementType.SINKSTAR);
-        boolean sinkstarStasis = (aura == ElementType.SINKSTAR && trigger == ElementType.STASIS)
-                || (aura == ElementType.STASIS && trigger == ElementType.SINKSTAR);
-        boolean voidMistflow = (aura == ElementType.VOID && trigger == ElementType.MISTFLOW)
-                || (aura == ElementType.MISTFLOW && trigger == ElementType.VOID);
+        boolean sinkstarVoid = (Elements.SINKSTAR.equals(aura) && Elements.VOID.equals(trigger))
+                || (Elements.VOID.equals(aura) && Elements.SINKSTAR.equals(trigger));
+        boolean sinkstarStasis = (Elements.SINKSTAR.equals(aura) && Elements.STASIS.equals(trigger))
+                || (Elements.STASIS.equals(aura) && Elements.SINKSTAR.equals(trigger));
+        boolean voidMistflow = (Elements.VOID.equals(aura) && Elements.MISTFLOW.equals(trigger))
+                || (Elements.MISTFLOW.equals(aura) && Elements.VOID.equals(trigger));
 
         if (sinkstarVoid && effective.getRadius() > 0) {
             ReactionEffects.pullEntities(target, effective.getRadius(), effective.getIntensity());

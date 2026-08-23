@@ -5,7 +5,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.modifier.ModifierExclusivity;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.integration.tinkers.modifier.base.TcdexBaseModifier;
@@ -15,12 +15,13 @@ import slimeknights.tconstruct.library.modifiers.ModifierId;
 import slimeknights.tconstruct.library.modifiers.ModifierManager;
 import slimeknights.tconstruct.library.tools.nbt.IToolStackView;
 import slimeknights.tconstruct.library.tools.nbt.ToolStack;
+import org.tp.tcdex.element.ElementManager;
 
 /**
  * 五项之力 (five_forces)：每次攻击将动能伤害随机化为一种元素伤害。
  *
  * <p>与元素充能（固化单一元素，不可改变）相对：本词条<b>每次攻击重新随机</b>
- * （烈日/电弧/虚空/冰影/缚丝，权重遵循 elementWeight 配置，棱镜不可 roll 到），
+ * （烈日/电弧/虚空/冰影/缚丝/落星/罡流，权重遵循 elementWeight 配置；月/水/棱镜硬排除，见 ElementManager.canBeCharged），
  * 命中同时施加所 roll 元素的元素状态（触发关键词联动）。近战与远程均生效
  * （随机与转化在 {@link org.tp.tcdex.event.ElementalDamageEvents} 统一处理，
  * 保证伤害元素与状态元素一致）。</p>
@@ -59,7 +60,7 @@ public class FiveForcesModifier extends TcdexBaseModifier {
      * @param target  受击目标
      * @param element 本次攻击 roll 到的元素
      */
-    public static void applyHitState(ToolStack tool, LivingEntity attacker, LivingEntity target, ElementType element) {
+    public static void applyHitState(ToolStack tool, LivingEntity attacker, LivingEntity target, Element element) {
         if (target.level().isClientSide) {
             return;
         }

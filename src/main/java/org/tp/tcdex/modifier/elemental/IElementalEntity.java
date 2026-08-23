@@ -1,9 +1,10 @@
 package org.tp.tcdex.modifier.elemental;
 
 import net.minecraft.world.entity.LivingEntity;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import java.util.Map;
+import org.tp.tcdex.element.ElementManager;
 
 /**
  * 元素状态注入接口：任何 LivingEntity 均可强制转换获得该接口（由 {@link org.tp.tcdex.mixin.LivingEntityElementalMixin} 注入）。
@@ -14,37 +15,37 @@ import java.util.Map;
 public interface IElementalEntity extends ElementStateHolder, ElementShieldHolder, ElementCombatHolder {
 
     /** 获取某元素当前层数 */
-    float getElementStacks(ElementType type);
+    float getElementStacks(Element type);
 
     /** 获取某元素剩余有效 tick */
-    int getElementDuration(ElementType type);
+    int getElementDuration(Element type);
 
     /**
      * 叠加元素状态：层数累加（封顶 100），时长取较大值刷新。
-     * 同时会按 {@link ElementType#getAuraPerHit()} 增加该元素的附着量。
+     * 同时会按 {@link Element#getAuraPerHit()} 增加该元素的附着量。
      *
      * @param type     元素类型
      * @param stacks   本次叠加的层数（烈日/冰影用；标记型元素传 1）
      * @param duration 状态有效时长（tick）
      */
-    void addElementState(ElementType type, float stacks, int duration);
+    void addElementState(Element type, float stacks, int duration);
 
     /** 清除某元素状态（同时清除附着量与反应冷却记录） */
-    void clearElementState(ElementType type);
+    void clearElementState(Element type);
 
     /** 获取全部元素状态（只读遍历用） */
-    Map<ElementType, ElementStatus> getAllElementStates();
+    Map<Element, ElementStatus> getAllElementStates();
 
     // ===== 元素附着量（用于 TCDEX 元素反应） =====
 
     /** 获取某元素当前附着量 */
-    float getAura(ElementType type);
+    float getAura(Element type);
 
     /** 直接增加某元素附着量（不改变命运2关键词层数/时长） */
-    void addAuraAmount(ElementType type, float amount);
+    void addAuraAmount(Element type, float amount);
 
     /** 直接增加某元素附着量并设置/刷新状态时长 */
-    void addAura(ElementType type, float amount, int duration);
+    void addAura(Element type, float amount, int duration);
 
     /**
      * 消耗某元素附着量，返回实际消耗值。
@@ -53,13 +54,13 @@ public interface IElementalEntity extends ElementStateHolder, ElementShieldHolde
      * @param amount 希望消耗的附着量
      * @return 实际消耗的附着量（不会超过当前附着量）
      */
-    float consumeAura(ElementType type, float amount);
+    float consumeAura(Element type, float amount);
 
     /** 获取某元素最近一次参与反应的世界时间（gameTime，0 = 从未参与） */
-    long getLastReactionTime(ElementType type);
+    long getLastReactionTime(Element type);
 
     /** 记录某元素最近一次参与反应的世界时间 */
-    void markReaction(ElementType type, long gameTime);
+    void markReaction(Element type, long gameTime);
 
     // ===== 破绽/失衡（原创战斗机制） =====
 
@@ -86,15 +87,15 @@ public interface IElementalEntity extends ElementStateHolder, ElementShieldHolde
     // ===== 元素适应（怪物逐渐抵抗常用元素） =====
 
     /** 获取某元素当前适应值（0~0.5，越高抗性越强） */
-    float getElementAdaptation(ElementType type);
+    float getElementAdaptation(Element type);
 
     /** 增加某元素适应值 */
-    void addElementAdaptation(ElementType type, float amount);
+    void addElementAdaptation(Element type, float amount);
 
     // ===== 元素护盾（命运2 匹配元素破盾） =====
 
     /** 获取护盾元素（无护盾返回 null；首次访问懒加载初始化，查 ElementManager 护盾表） */
-    ElementType getShieldElement();
+    Element getShieldElement();
 
     /** 获取剩余护盾值（0 = 无护盾；首次访问懒加载） */
     float getShieldAmount();
@@ -135,7 +136,7 @@ public interface IElementalEntity extends ElementStateHolder, ElementShieldHolde
      * @param element 护盾元素（null = 无护盾）
      * @param amount  护盾值（&lt;=0 视为无护盾）
      */
-    void setShield(ElementType element, float amount);
+    void setShield(Element element, float amount);
 
     // ===== 棱镜盾：脱战回复计时 =====
 
@@ -151,12 +152,14 @@ public interface IElementalEntity extends ElementStateHolder, ElementShieldHolde
      * 获取该实体的元素攻击类型。
      *
      * <p>攻击元素在护盾分配时固化（与护盾元素同源），护盾被打破（耗尽/销毁）后
-     * 仍然保留——元素攻击不随护盾消失。</p>
+     * 仍然保留——元素攻击不随护盾消失。<b>例外</b>：动能护盾
+     * （{@link org.tp.tcdex.element.Element#KINETIC}，护盾专属伪元素）的
+     * 怪物攻击元素为 null（纯动能攻击，不施加元素状态）。</p>
      *
      * @return 攻击元素（无护盾/黑名单生物为 null = 无元素攻击）
      */
     @javax.annotation.Nullable
-    ElementType getAttackElement();
+    Element getAttackElement();
 
     /** 从任意生物实体获取元素状态接口（Mixin 注入，安全转换） */
     static IElementalEntity of(LivingEntity entity) {

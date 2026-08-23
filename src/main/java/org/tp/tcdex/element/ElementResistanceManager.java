@@ -5,7 +5,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,10 +17,10 @@ import java.util.Map;
 public final class ElementResistanceManager {
 
     /** 配置加载的元素抗性表（优先级最高） */
-    private static final Map<String, Map<ElementType, Float>> RESISTANCES = new HashMap<>();
+    private static final Map<String, Map<Element, Float>> RESISTANCES = new HashMap<>();
 
     /** Add 包注册的额外抗性（优先级低于配置） */
-    private static final Map<String, Map<ElementType, Float>> RESISTANCE_OVERRIDES = new HashMap<>();
+    private static final Map<String, Map<Element, Float>> RESISTANCE_OVERRIDES = new HashMap<>();
 
     private ElementResistanceManager() {
     }
@@ -48,13 +47,13 @@ public final class ElementResistanceManager {
             }
             String entityId = target.substring(0, colon);
             String elementId = target.substring(colon + 1);
-            ElementType element = ElementManager.parseElement(elementId);
+            Element element = ElementManager.parseElement(elementId);
             if (element == null) {
                 continue;
             }
             try {
                 float multiplier = Float.parseFloat(value);
-                RESISTANCES.computeIfAbsent(entityId, k -> new EnumMap<>(ElementType.class))
+                RESISTANCES.computeIfAbsent(entityId, k -> new HashMap<>())
                         .put(element, Math.max(0.0f, multiplier));
             } catch (NumberFormatException ignored) {
                 // 忽略无法解析的行
@@ -62,23 +61,23 @@ public final class ElementResistanceManager {
         }
     }
 
-    public static void registerResistance(String entityId, ElementType element, float multiplier) {
+    public static void registerResistance(String entityId, Element element, float multiplier) {
         if (entityId == null || element == null) {
             return;
         }
-        RESISTANCE_OVERRIDES.computeIfAbsent(entityId, k -> new EnumMap<>(ElementType.class))
+        RESISTANCE_OVERRIDES.computeIfAbsent(entityId, k -> new HashMap<>())
                 .put(element, Math.max(0.05f, multiplier));
     }
 
-    public static float getResistance(LivingEntity entity, ElementType element) {
+    public static float getResistance(LivingEntity entity, Element element) {
         float resistance = 1.0f;
         ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
         if (key != null) {
-            Map<ElementType, Float> configMap = RESISTANCES.get(key.toString());
+            Map<Element, Float> configMap = RESISTANCES.get(key.toString());
             if (configMap != null && configMap.containsKey(element)) {
                 resistance = configMap.get(element);
             } else {
-                Map<ElementType, Float> overrideMap = RESISTANCE_OVERRIDES.get(key.toString());
+                Map<Element, Float> overrideMap = RESISTANCE_OVERRIDES.get(key.toString());
                 if (overrideMap != null) {
                     resistance = overrideMap.getOrDefault(element, 1.0f);
                 }

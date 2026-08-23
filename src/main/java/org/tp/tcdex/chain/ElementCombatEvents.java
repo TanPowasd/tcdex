@@ -2,7 +2,7 @@ package org.tp.tcdex.chain;
 
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
 
@@ -20,14 +20,14 @@ public final class ElementCombatEvents {
     /**
      * 上报一次元素行为（仅更新玩家主链）。
      */
-    public static void report(@Nullable Player player, ElementType element, ElementActionType actionType) {
+    public static void report(@Nullable Player player, Element element, ElementActionType actionType) {
         ChainManager.onElementAction(player, element, actionType, null);
     }
 
     /**
      * 上报一次元素行为，并同时更新当前目标准焦点链。
      */
-    public static void report(@Nullable Player player, ElementType element, ElementActionType actionType,
+    public static void report(@Nullable Player player, Element element, ElementActionType actionType,
                               @Nullable LivingEntity target) {
         ChainManager.onElementAction(player, element, actionType, target);
     }

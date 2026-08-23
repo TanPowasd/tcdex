@@ -20,6 +20,8 @@ import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Tcdex;
 
 import javax.annotation.Nullable;
+import org.tp.tcdex.element.Element;
+import org.tp.tcdex.element.ElementManager;
 
 /**
  * 玩家连携数据 Capability。
@@ -80,7 +82,7 @@ public final class PlayerChainCapability {
                 String raw = list.getString(i);
                 String[] parts = raw.split(":");
                 if (parts.length >= 3) {
-                    org.tp.tcdex.element.ElementType element = org.tp.tcdex.element.ElementManager.parseElement(parts[0]);
+                    org.tp.tcdex.element.Element element = org.tp.tcdex.element.ElementManager.parseElement(parts[0]);
                     long time = Long.parseLong(parts[1]);
                     float contribution = Float.parseFloat(parts[2]);
                     if (element != null) {

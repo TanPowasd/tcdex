@@ -1,13 +1,13 @@
 package org.tp.tcdex.modifier.elemental;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 /**
  * 实体元素护盾 / 棱镜盾 / 元素攻击能力接口。
  */
 public interface ElementShieldHolder {
 
-    ElementType getShieldElement();
+    Element getShieldElement();
 
     float getShieldAmount();
 
@@ -21,11 +21,11 @@ public interface ElementShieldHolder {
 
     void destroyShield();
 
-    void setShield(ElementType element, float amount);
+    void setShield(Element element, float amount);
 
     void markShieldHit(long gameTime);
 
     long getShieldLastHurtTime();
 
-    ElementType getAttackElement();
+    Element getAttackElement();
 }

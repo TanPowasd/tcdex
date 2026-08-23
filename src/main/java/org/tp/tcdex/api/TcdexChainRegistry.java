@@ -4,7 +4,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.tp.tcdex.chain.ElementActionType;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -58,12 +58,34 @@ public final class TcdexChainRegistry {
     @Nullable
     public static synchronized ElementActionType resolveElementAction(Player player, ItemStack stack,
                                                                      @Nullable LivingEntity target,
-                                                                     ElementType element) {
+                                                                     Element element) {
         for (ElementActionSource source : SOURCES) {
             if (source.matches(player, stack, target, element)) {
                 return source.getActionType();
             }
         }
         return null;
+    }
+
+    // ===== v2：破绽类型化终结技注册（只新增，不改动既有签名） =====
+
+    /**
+     * 注册/覆盖破绽类型化终结技。
+     *
+     * <p>目标进入破绽时固化的来源元素决定命定终结技形态；
+     * 键为 {@code null} 表示「无来源元素」的回落形态。内置形态见
+     * {@code BreakFinisherRegistry}，此处注册可覆盖内置。</p>
+     *
+     * @param breakSource 破绽来源元素；null = 无来源元素（通用回落）
+     * @param finisher    终结执行器
+     */
+    public static synchronized void registerBreakFinisher(@Nullable Element breakSource, BreakFinisher finisher) {
+        org.tp.tcdex.chain.BreakFinisherRegistry.register(breakSource, finisher);
+    }
+
+    /** 注销破绽类型化终结技并恢复内置默认形态 */
+    public static synchronized void unregisterBreakFinisher(@Nullable Element breakSource) {
+        org.tp.tcdex.chain.BreakFinisherRegistry.unregister(breakSource);
+        org.tp.tcdex.chain.BreakFinisherRegistry.reloadDefaults();
     }
 }

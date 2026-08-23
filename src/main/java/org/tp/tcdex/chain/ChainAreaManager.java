@@ -1,6 +1,7 @@
 package org.tp.tcdex.chain;
 
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -9,7 +10,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 
 import java.util.ArrayList;
@@ -18,6 +19,10 @@ import java.util.List;
 
 /**
  * 连携领域管理：元素风暴与原命裂隙。
+ *
+ * <p>v2 修复：领域记录所属维度（{@link ActiveArea#dimension}），只在对应维度结算。
+ * 旧实现使用全局列表且不校验维度——每个维度的 LevelTick 都会重复扣减同一批
+ * 领域的持续时间并跨维度造成伤害（风暴提前过期、伤害按维度数倍增）。</p>
  */
 public final class ChainAreaManager {
 
@@ -39,29 +44,61 @@ public final class ChainAreaManager {
     private ChainAreaManager() {
     }
 
-    private record ActiveArea(Vec3 center, List<ElementType> elements, int remainingTicks,
-                              int tickCounter, float radius, boolean rift) {
+    /** 活跃领域（可变类：每 tick 原地更新，替代旧 record 的先删后加） */
+    private static final class ActiveArea {
+        final ResourceKey<Level> dimension;
+        final Vec3 center;
+        final List<Element> elements;
+        final float radius;
+        final boolean rift;
+        int remainingTicks;
+        int tickCounter;
+
+        ActiveArea(ResourceKey<Level> dimension, Vec3 center, List<Element> elements,
+                   int remainingTicks, int tickCounter, float radius, boolean rift) {
+            this.dimension = dimension;
+            this.center = center;
+            this.elements = elements;
+            this.remainingTicks = remainingTicks;
+            this.tickCounter = tickCounter;
+            this.radius = radius;
+            this.rift = rift;
+        }
     }
 
     /** 生成元素风暴 */
-    public static void spawnStorm(Level level, Vec3 center, List<ElementType> elements) {
+    public static void spawnStorm(Level level, Vec3 center, List<Element> elements) {
+        spawnStorm(level, center, elements, 1.0f, 1.0f);
+    }
+
+    /** 生成元素风暴（时长/半径缩放，供升格引爆强化） */
+    public static void spawnStorm(Level level, Vec3 center, List<Element> elements,
+                                  float durationScale, float radiusScale) {
         if (level.isClientSide || elements.isEmpty()) {
             return;
         }
-        AREAS.add(new ActiveArea(center, List.copyOf(elements), STORM_DURATION, 0, STORM_RADIUS, false));
+        AREAS.add(new ActiveArea(level.dimension(), center, List.copyOf(elements),
+                Math.round(STORM_DURATION * durationScale), 0, STORM_RADIUS * radiusScale, false));
         playSpawnSound(level, center, false);
     }
 
     /** 生成原命裂隙 */
-    public static void spawnRift(Level level, Vec3 center, List<ElementType> elements) {
+    public static void spawnRift(Level level, Vec3 center, List<Element> elements) {
+        spawnRift(level, center, elements, 1.0f, 1.0f);
+    }
+
+    /** 生成原命裂隙（时长/半径缩放，供升格引爆强化） */
+    public static void spawnRift(Level level, Vec3 center, List<Element> elements,
+                                 float durationScale, float radiusScale) {
         if (level.isClientSide || elements.isEmpty()) {
             return;
         }
-        AREAS.add(new ActiveArea(center, List.copyOf(elements), RIFT_DURATION, 0, RIFT_RADIUS, true));
+        AREAS.add(new ActiveArea(level.dimension(), center, List.copyOf(elements),
+                Math.round(RIFT_DURATION * durationScale), 0, RIFT_RADIUS * radiusScale, true));
         playSpawnSound(level, center, true);
     }
 
-    /** 每 tick 更新领域 */
+    /** 每 tick 更新领域（仅结算属于当前维度的领域） */
     public static void tick(Level level) {
         if (level.isClientSide) {
             return;
@@ -69,35 +106,34 @@ public final class ChainAreaManager {
         Iterator<ActiveArea> it = AREAS.iterator();
         while (it.hasNext()) {
             ActiveArea area = it.next();
-            area = new ActiveArea(area.center(), area.elements(), area.remainingTicks() - 1,
-                    area.tickCounter() + 1, area.radius(), area.rift());
-            if (area.tickCounter() % TICK_INTERVAL == 0) {
+            if (area.dimension != level.dimension()) {
+                continue; // 其他维度由它们自己的 LevelTick 结算
+            }
+            area.remainingTicks--;
+            area.tickCounter++;
+            if (area.tickCounter % TICK_INTERVAL == 0) {
                 applyTick(level, area);
             }
-            if (area.remainingTicks() <= 0) {
+            if (area.remainingTicks <= 0) {
                 it.remove();
-            } else {
-                // 由于 record 不可变，需要替换列表元素（简化：先删后加）
-                it.remove();
-                AREAS.add(area);
             }
         }
     }
 
     private static void applyTick(Level level, ActiveArea area) {
-        AABB box = new AABB(area.center(), area.center()).inflate(area.radius());
+        AABB box = new AABB(area.center, area.center).inflate(area.radius);
         for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e.isAlive() && !(e instanceof Player))) {
-            for (ElementType element : area.elements()) {
+            for (Element element : area.elements) {
                 entity.hurt(entity.damageSources().magic(), AREA_DAMAGE);
                 IElementalEntity.of(entity).addElementState(element, 1, 100);
             }
         }
         if (level instanceof ServerLevel serverLevel) {
-            for (ElementType element : area.elements()) {
+            for (Element element : area.elements) {
                 serverLevel.sendParticles(element.getParticle(),
-                        area.center().x, area.center().y + 0.5, area.center().z,
-                        4, area.radius() * 0.25, area.radius() * 0.25, area.radius() * 0.25, 0.01);
+                        area.center.x, area.center.y + 0.5, area.center.z,
+                        4, area.radius * 0.25, area.radius * 0.25, area.radius * 0.25, 0.01);
             }
         }
     }

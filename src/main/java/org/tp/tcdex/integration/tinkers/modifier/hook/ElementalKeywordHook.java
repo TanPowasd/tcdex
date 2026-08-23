@@ -1,6 +1,6 @@
 package org.tp.tcdex.integration.tinkers.modifier.hook;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import slimeknights.tconstruct.library.modifiers.ModifierEntry;
 import slimeknights.tconstruct.library.tools.nbt.IToolStackView;
 
@@ -32,7 +32,7 @@ public interface ElementalKeywordHook {
      * @param multiplier 当前倍率（Sever 0.6 减伤 / Shatter 1.5 增伤 / Weaken 1.15 增伤）
      * @return 调整后的倍率
      */
-    default float modifyKeywordMultiplier(IToolStackView tool, ModifierEntry modifier, ElementType keyword, float multiplier) {
+    default float modifyKeywordMultiplier(IToolStackView tool, ModifierEntry modifier, Element keyword, float multiplier) {
         return multiplier;
     }
 
@@ -43,7 +43,7 @@ public interface ElementalKeywordHook {
      * @param damage  当前伤害值（Volatile = %最大生命；Jolt = 固定伤害；Refract = 溅射比例）
      * @return 调整后的伤害值
      */
-    default float modifyKeywordDamage(IToolStackView tool, ModifierEntry modifier, ElementType keyword, float damage) {
+    default float modifyKeywordDamage(IToolStackView tool, ModifierEntry modifier, Element keyword, float damage) {
         return damage;
     }
 
@@ -54,14 +54,14 @@ public interface ElementalKeywordHook {
      * @param radius  当前半径
      * @return 调整后的半径
      */
-    default float modifyKeywordRadius(IToolStackView tool, ModifierEntry modifier, ElementType keyword, float radius) {
+    default float modifyKeywordRadius(IToolStackView tool, ModifierEntry modifier, Element keyword, float radius) {
         return radius;
     }
 
     /** 合并器：逐个调用所有实现（AllMerger） */
     record AllMerger(Collection<ElementalKeywordHook> modules) implements ElementalKeywordHook {
         @Override
-        public float modifyKeywordMultiplier(IToolStackView tool, ModifierEntry modifier, ElementType keyword, float multiplier) {
+        public float modifyKeywordMultiplier(IToolStackView tool, ModifierEntry modifier, Element keyword, float multiplier) {
             for (ElementalKeywordHook module : modules) {
                 multiplier = module.modifyKeywordMultiplier(tool, modifier, keyword, multiplier);
             }
@@ -69,7 +69,7 @@ public interface ElementalKeywordHook {
         }
 
         @Override
-        public float modifyKeywordDamage(IToolStackView tool, ModifierEntry modifier, ElementType keyword, float damage) {
+        public float modifyKeywordDamage(IToolStackView tool, ModifierEntry modifier, Element keyword, float damage) {
             for (ElementalKeywordHook module : modules) {
                 damage = module.modifyKeywordDamage(tool, modifier, keyword, damage);
             }
@@ -77,7 +77,7 @@ public interface ElementalKeywordHook {
         }
 
         @Override
-        public float modifyKeywordRadius(IToolStackView tool, ModifierEntry modifier, ElementType keyword, float radius) {
+        public float modifyKeywordRadius(IToolStackView tool, ModifierEntry modifier, Element keyword, float radius) {
             for (ElementalKeywordHook module : modules) {
                 radius = module.modifyKeywordRadius(tool, modifier, keyword, radius);
             }

@@ -1,7 +1,7 @@
 package org.tp.tcdex.integration.tinkers.modifier.hook;
 
 import net.minecraft.world.entity.LivingEntity;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.modifier.elemental.ElementalModifier;
 import slimeknights.tconstruct.library.modifiers.ModifierEntry;
 import slimeknights.tconstruct.library.tools.nbt.IToolStackView;
@@ -36,7 +36,7 @@ public interface KineticAttackModifierHook {
      * @param efficiency    当前效率（普通盾 ×0.5 / 棱镜盾 ×0.1）
      * @return 调整后的效率
      */
-    default float modifyKineticShieldEfficiency(IToolStackView tool, ModifierEntry modifier, ElementType shieldElement, float efficiency) {
+    default float modifyKineticShieldEfficiency(IToolStackView tool, ModifierEntry modifier, Element shieldElement, float efficiency) {
         return efficiency;
     }
 
@@ -59,7 +59,7 @@ public interface KineticAttackModifierHook {
         }
 
         @Override
-        public float modifyKineticShieldEfficiency(IToolStackView tool, ModifierEntry modifier, ElementType shieldElement, float efficiency) {
+        public float modifyKineticShieldEfficiency(IToolStackView tool, ModifierEntry modifier, Element shieldElement, float efficiency) {
             for (KineticAttackModifierHook module : modules) {
                 efficiency = module.modifyKineticShieldEfficiency(tool, modifier, shieldElement, efficiency);
             }

@@ -2,15 +2,16 @@ package org.tp.tcdex.network;
 
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.network.NetworkEvent;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.hud.ElementEnergyHud;
 import org.tp.tcdex.hud.TcdexBuffHud;
 import org.tp.tcdex.modifier.elemental.ElementStatus;
 import org.tp.tcdex.shield.PlayerShieldHud;
 
-import java.util.EnumMap;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.HashMap;
+import org.tp.tcdex.element.ElementManager;
 
 /**
  * 玩家状态同步包（服务端 → 客户端，HUD 显示用）：
@@ -34,16 +35,16 @@ public class PlayerStateSyncPacket {
     private final float elementEnergy; // 元素能量（0-100）
     private final float elementMaxEnergy;
     private final float rechargeEfficiency;
-    private final byte burstElement;  // 当前爆发元素 ordinal+1，0=无
-    private final Map<ElementType, ElementStatus> elementStates;
+    private final String burstElementId;  // 当前爆发元素 id，空串=无
+    private final Map<Element, ElementStatus> elementStates;
 
     public PlayerStateSyncPacket(float shield, float maxShield,
                                  int eagerBuffTicks, int eagerCooldownTicks,
                                  byte apMode, float apForbidden, int apSinTicks, int apCombo,
                                  int devourTicks,
                                  float transLight, float transDark, int transActiveTicks,
-                                 float elementEnergy, float elementMaxEnergy, float rechargeEfficiency, byte burstElement,
-                                 Map<ElementType, ElementStatus> elementStates) {
+                                 float elementEnergy, float elementMaxEnergy, float rechargeEfficiency, String burstElementId,
+                                 Map<Element, ElementStatus> elementStates) {
         this.shield = shield;
         this.maxShield = maxShield;
         this.eagerBuffTicks = eagerBuffTicks;
@@ -59,7 +60,7 @@ public class PlayerStateSyncPacket {
         this.elementEnergy = elementEnergy;
         this.elementMaxEnergy = elementMaxEnergy;
         this.rechargeEfficiency = rechargeEfficiency;
-        this.burstElement = burstElement;
+        this.burstElementId = burstElementId;
         this.elementStates = elementStates;
     }
 
@@ -79,10 +80,10 @@ public class PlayerStateSyncPacket {
         buf.writeFloat(msg.elementEnergy);
         buf.writeFloat(msg.elementMaxEnergy);
         buf.writeFloat(msg.rechargeEfficiency);
-        buf.writeByte(msg.burstElement);
+        buf.writeUtf(msg.burstElementId);
         buf.writeByte(msg.elementStates.size());
-        for (Map.Entry<ElementType, ElementStatus> entry : msg.elementStates.entrySet()) {
-            buf.writeByte(entry.getKey().ordinal());
+        for (Map.Entry<Element, ElementStatus> entry : msg.elementStates.entrySet()) {
+            buf.writeUtf(entry.getKey().getId());
             buf.writeFloat(entry.getValue().stacks);
             buf.writeInt(entry.getValue().duration);
         }
@@ -104,20 +105,21 @@ public class PlayerStateSyncPacket {
         float elementEnergy = buf.readFloat();
         float elementMaxEnergy = buf.readFloat();
         float rechargeEfficiency = buf.readFloat();
-        byte burstElement = buf.readByte();
-        Map<ElementType, ElementStatus> states = new EnumMap<>(ElementType.class);
+        String burstElementId = buf.readUtf();
+        Map<Element, ElementStatus> states = new HashMap<>();
         int count = buf.readByte();
-        ElementType[] values = ElementType.values();
         for (int i = 0; i < count; i++) {
-            int ordinal = buf.readByte();
-            if (ordinal >= 0 && ordinal < values.length) {
-                states.put(values[ordinal], new ElementStatus(buf.readFloat(), buf.readInt()));
+            Element element = ElementManager.parseElement(buf.readUtf());
+            float stacks = buf.readFloat();
+            int duration = buf.readInt();
+            if (element != null) {
+                states.put(element, new ElementStatus(stacks, duration));
             }
         }
         return new PlayerStateSyncPacket(shield, maxShield, eagerBuffTicks, eagerCooldownTicks,
                 apMode, apForbidden, apSinTicks, apCombo, devourTicks,
                 transLight, transDark, transActiveTicks,
-                elementEnergy, elementMaxEnergy, rechargeEfficiency, burstElement,
+                elementEnergy, elementMaxEnergy, rechargeEfficiency, burstElementId,
                 states);
     }
 
@@ -130,7 +132,7 @@ public class PlayerStateSyncPacket {
                     msg.transLight, msg.transDark, msg.transActiveTicks,
                     msg.elementStates);
             ElementEnergyHud.sync(msg.elementEnergy, msg.elementMaxEnergy,
-                    msg.rechargeEfficiency, msg.burstElement);
+                    msg.rechargeEfficiency, org.tp.tcdex.element.ElementManager.parseElement(msg.burstElementId));
         });
         ctx.get().setPacketHandled(true);
     }

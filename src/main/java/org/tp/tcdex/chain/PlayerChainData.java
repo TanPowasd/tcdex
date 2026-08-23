@@ -1,6 +1,6 @@
 package org.tp.tcdex.chain;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -8,6 +8,10 @@ import java.util.List;
 
 /**
  * 玩家连携数据默认实现。
+ *
+ * <p>v2：单条目贡献封顶（{@link ChainManager#CONTRIBUTION_PER_ENTRY_CAP}），
+ * 防止同一元素反复攻击把引爆伤害推到失控区间；新增行为时间戳
+ * （脱战自动溃散判定）与群体扫描节流字段。</p>
  */
 public class PlayerChainData implements IPlayerChainData {
 
@@ -17,6 +21,8 @@ public class PlayerChainData implements IPlayerChainData {
     private float groupOverflow = 0.0f;
     private int detonateCooldown = 0;
     private int chainBuffTicks = 0;
+    private long lastActionTime = ACTION_NEVER;
+    private int nextGroupScanTime = 0;
 
     @Override
     public List<ChainEntry> getMainChain() {
@@ -29,27 +35,30 @@ public class PlayerChainData implements IPlayerChainData {
     }
 
     @Override
-    public void addElement(ElementType element, long now, float contribution) {
+    public void addElement(Element element, long now, float contribution) {
         addToList(mainChain, element, now, contribution);
     }
 
     @Override
-    public void addFocusElement(ElementType element, long now, float contribution) {
+    public void addFocusElement(Element element, long now, float contribution) {
         addToList(focusChain, element, now, contribution);
     }
 
-    private void addToList(List<ChainEntry> list, ElementType element, long now, float contribution) {
+    private void addToList(List<ChainEntry> list, Element element, long now, float contribution) {
         if (element == null) {
             return;
         }
         for (int i = 0; i < list.size(); i++) {
             ChainEntry entry = list.get(i);
-            if (entry.element() == element) {
-                list.set(i, new ChainEntry(element, now, entry.contribution() + contribution));
+            if (element.equals(entry.element())) {
+                // v2：贡献封顶——同一元素反复攻击不能无限堆高引爆伤害
+                float merged = Math.min(ChainManager.CONTRIBUTION_PER_ENTRY_CAP,
+                        entry.contribution() + contribution);
+                list.set(i, new ChainEntry(element, now, merged));
                 return;
             }
         }
-        list.add(new ChainEntry(element, now, contribution));
+        list.add(new ChainEntry(element, now, Math.min(ChainManager.CONTRIBUTION_PER_ENTRY_CAP, contribution)));
     }
 
     @Override
@@ -88,7 +97,8 @@ public class PlayerChainData implements IPlayerChainData {
 
     @Override
     public void addGroupOverflow(float amount) {
-        this.groupOverflow = Math.max(0.0f, this.groupOverflow + amount);
+        // 封顶防止无限膨胀（上限见 ChainManager.GROUP_OVERFLOW_CAP）
+        this.groupOverflow = Math.min(ChainManager.GROUP_OVERFLOW_CAP, Math.max(0.0f, this.groupOverflow + amount));
     }
 
     @Override
@@ -144,5 +154,25 @@ public class PlayerChainData implements IPlayerChainData {
     public void removeExpired(long now, int lifetimeTicks) {
         mainChain.removeIf(entry -> now - entry.lastUsedTime() > lifetimeTicks);
         focusChain.removeIf(entry -> now - entry.lastUsedTime() > lifetimeTicks);
+    }
+
+    @Override
+    public void markAction(long now) {
+        this.lastActionTime = now;
+    }
+
+    @Override
+    public long getLastActionTime() {
+        return lastActionTime;
+    }
+
+    @Override
+    public int getNextGroupScanTime() {
+        return nextGroupScanTime;
+    }
+
+    @Override
+    public void setNextGroupScanTime(int time) {
+        this.nextGroupScanTime = time;
     }
 }

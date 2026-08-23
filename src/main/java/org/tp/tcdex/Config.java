@@ -8,18 +8,19 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.config.ModConfigEvent;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.tp.tcdex.element.ElementManager;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.light.LightLevelManager;
 import org.tp.tcdex.reaction.ElementReactionEngine;
 import org.tp.tcdex.shield.PlayerShieldManager;
 import org.tp.tcdex.shield.PrismShieldConfig;
 
 import java.util.Collections;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.HashMap;
+import org.tp.tcdex.element.Elements;
 
 // An example config class. This is not required, but it's a good idea to have one to keep your config organized.
 // Demonstrates how to use Forge's config APIs
@@ -120,11 +121,21 @@ public class Config {
     private static final ForgeConfigSpec.IntValue SHIELD_WEIGHT_MISTFLOW = BUILDER
             .comment("Relative weight for Mistflow shields on random assignment.")
             .defineInRange("shieldWeightMistflow", 1, 0, 100);
+    private static final ForgeConfigSpec.IntValue SHIELD_WEIGHT_TIDE = BUILDER
+            .comment("Relative weight for Tide shields on random assignment.")
+            .defineInRange("shieldWeightTide", 1, 0, 100);
+    private static final ForgeConfigSpec.IntValue SHIELD_WEIGHT_MOON = BUILDER
+            .comment("Relative weight for Moon shields on random assignment.")
+            .defineInRange("shieldWeightMoon", 1, 0, 100);
+    private static final ForgeConfigSpec.IntValue SHIELD_WEIGHT_KINETIC = BUILDER
+            .comment("Relative weight for Kinetic shields on random assignment. Kinetic shields are worn down fast by kinetic attacks and slowly by elemental attacks.")
+            .defineInRange("shieldWeightKinetic", 1, 0, 100);
     private static final ForgeConfigSpec.IntValue SHIELD_WEIGHT_PRISM = BUILDER
-            .comment("Relative weight for Prism shields on random assignment. Default: 0 (Prism temporarily excluded from random shields).")
+            .comment("Relative weight for Prism shields on random assignment. Default: 0 (boss-only). Set >0 to let normal monsters spawn with prism shields (absorption-type, regenerates out of combat).")
             .defineInRange("shieldWeightPrism", 0, 0, 100);
 
     // 元素充能随机元素权重（相对权重，0 = 不会随机到该元素）
+    // 月/水/棱镜无法通过元素充能获得（ElementManager.canBeCharged 硬排除），故不提供对应配置项
     private static final ForgeConfigSpec.IntValue ELEMENT_WEIGHT_SOLAR = BUILDER
             .comment("Relative weight for Solar when Elemental Charge rolls an element.")
             .defineInRange("elementWeightSolar", 1, 0, 100);
@@ -147,7 +158,7 @@ public class Config {
             .comment("Relative weight for Mistflow when Elemental Charge rolls an element.")
             .defineInRange("elementWeightMistflow", 1, 0, 100);
     private static final ForgeConfigSpec.IntValue ELEMENT_WEIGHT_PRISM = BUILDER
-            .comment("Relative weight for Prism when Elemental Charge rolls an element. Default: 0 (players cannot get Prism damage via the Elemental Charge modifier).")
+            .comment("Hard-excluded from Elemental Charge (boss-only element). Value ignored, kept only for config compatibility.")
             .defineInRange("elementWeightPrism", 0, 0, 100);
 
     // 元素反应系统
@@ -281,15 +292,33 @@ public class Config {
     private static final ForgeConfigSpec.BooleanValue PLAYER_SHIELD_HUD = BUILDER
             .comment("Show player shield bar on HUD.")
             .define("playerShieldHud", true);
+    private static final ForgeConfigSpec.IntValue PLAYER_SHIELD_HUD_X_OFFSET = BUILDER
+            .comment("Horizontal offset (GUI pixels) for the player shield HUD. Positive = right.")
+            .defineInRange("playerShieldHudXOffset", 0, -200, 200);
+    private static final ForgeConfigSpec.IntValue PLAYER_SHIELD_HUD_Y_OFFSET = BUILDER
+            .comment("Vertical offset (GUI pixels) for the player shield HUD. Positive = down.")
+            .defineInRange("playerShieldHudYOffset", 0, -100, 100);
     private static final ForgeConfigSpec.BooleanValue PLAYER_BUFF_HUD = BUILDER
             .comment("Show Destiny 2 style buff list HUD (eager edge, all permitted, elemental states).")
             .define("playerBuffHud", true);
+    private static final ForgeConfigSpec.IntValue PLAYER_BUFF_HUD_X_OFFSET = BUILDER
+            .comment("Horizontal offset (GUI pixels) for the player buff HUD. Positive = right.")
+            .defineInRange("playerBuffHudXOffset", 0, -200, 200);
+    private static final ForgeConfigSpec.IntValue PLAYER_BUFF_HUD_Y_OFFSET = BUILDER
+            .comment("Vertical offset (GUI pixels) for the player buff HUD. Positive = down.")
+            .defineInRange("playerBuffHudYOffset", 0, -200, 200);
+    private static final ForgeConfigSpec.BooleanValue PLAYER_BUFF_HUD_IMMERSIVE = BUILDER
+            .comment("Immersive buff HUD: hide passive energy-charge rows, show only active/timed effects.")
+            .define("playerBuffHudImmersive", false);
     private static final ForgeConfigSpec.BooleanValue MONSTER_SHIELD_HUD = BUILDER
             .comment("Show monster elemental shield HUD (name tag marker + crosshair shield bar).")
             .define("monsterShieldHud", true);
     private static final ForgeConfigSpec.BooleanValue MONSTER_AURA_HUD = BUILDER
             .comment("Show monster elemental aura HUD (name tag marker + crosshair aura list).")
             .define("monsterAuraHud", true);
+    private static final ForgeConfigSpec.BooleanValue MONSTER_BREAK_HUD = BUILDER
+            .comment("Show monster imbalance/break HUD (crosshair gauge + name tag [Break]/[Resist] markers).")
+            .define("monsterBreakHud", true);
     private static final ForgeConfigSpec.BooleanValue ELEMENT_ENERGY_HUD = BUILDER
             .comment("Show player elemental energy bar HUD.")
             .define("elementEnergyHud", true);
@@ -362,6 +391,62 @@ public class Config {
             .comment("Player shield regen rate multiplier while carrying any elemental state (1.0 = no effect). Default: 0.8 (slightly reduced).")
             .defineInRange("playerShieldElementFactor", 0.8, 0.0, 1.0);
 
+    // ===== 原命连携（v2 风险回报模型） =====
+    private static final ForgeConfigSpec.BooleanValue CHAIN_TIMELINE_HUD = BUILDER
+            .comment("Show the chain timeline HUD (element blocks above the hotbar + group overflow bar + tier badge).")
+            .define("chainTimelineHud", true);
+    private static final ForgeConfigSpec.BooleanValue CHAIN_TITLE_HUD = BUILDER
+            .comment("Show center-screen chain feedback titles (tier names, finisher names).")
+            .define("chainTitleHud", true);
+    private static final ForgeConfigSpec.BooleanValue CHAIN_WORLD_TEXT_HUD = BUILDER
+            .comment("Show world-space floating combo names at the detonation position.")
+            .define("chainWorldTextHud", true);
+    private static final ForgeConfigSpec.DoubleValue CHAIN_CONTRIBUTION_CAP = BUILDER
+            .comment("Per-element contribution cap in the chain. Prevents detonate damage from scaling without bound. Default: 24 (~8 melee hits).")
+            .defineInRange("chainContributionCap", 24.0, 1.0, 1000.0);
+    private static final ForgeConfigSpec.IntValue CHAIN_MOMENTUM_GROWTH_END = BUILDER
+            .comment("Chain age (ticks) where the growth phase ends. Before this, detonate deals less. Default: 80 (4s).")
+            .defineInRange("chainMomentumGrowthEnd", 80, 20, 600);
+    private static final ForgeConfigSpec.IntValue CHAIN_MOMENTUM_MATURITY_END = BUILDER
+            .comment("Chain age (ticks) where the maturity peak ends; after this the multiplier decays. Default: 200 (10s).")
+            .defineInRange("chainMomentumMaturityEnd", 200, 40, 1200);
+    private static final ForgeConfigSpec.DoubleValue CHAIN_MOMENTUM_GROWTH = BUILDER
+            .comment("Damage multiplier while the chain is young (growth phase). Default: 0.85.")
+            .defineInRange("chainMomentumGrowthMult", 0.85, 0.05, 10.0);
+    private static final ForgeConfigSpec.DoubleValue CHAIN_MOMENTUM_PEAK = BUILDER
+            .comment("Peak damage multiplier during the maturity window. Default: 1.3.")
+            .defineInRange("chainMomentumPeakMult", 1.3, 0.05, 10.0);
+    private static final ForgeConfigSpec.DoubleValue CHAIN_MOMENTUM_DECAY_MIN = BUILDER
+            .comment("Damage multiplier at the end of the decline phase (chain about to expire). Default: 0.7.")
+            .defineInRange("chainMomentumDecayMinMult", 0.7, 0.01, 10.0);
+    private static final ForgeConfigSpec.DoubleValue CHAIN_TIER2_MULT = BUILDER
+            .comment("Detonate damage multiplier at tier II (4-5 elements, Elemental Storm). Default: 1.35.")
+            .defineInRange("chainTier2Mult", 1.35, 0.1, 20.0);
+    private static final ForgeConfigSpec.DoubleValue CHAIN_TIER3_MULT = BUILDER
+            .comment("Detonate damage multiplier at tier III (6+ elements, Cataclysm). Default: 1.8.")
+            .defineInRange("chainTier3Mult", 1.8, 0.1, 20.0);
+    private static final ForgeConfigSpec.DoubleValue CHAIN_UPGRADED_DAMAGE = BUILDER
+            .comment("Extra damage multiplier when detonating with a FULL group overflow bar (Overcharge). Default: 1.25.")
+            .defineInRange("chainUpgradedDamageMult", 1.25, 0.1, 20.0);
+    private static final ForgeConfigSpec.DoubleValue CHAIN_UPGRADED_RADIUS = BUILDER
+            .comment("Extra detonate radius (blocks) when Overcharged. Default: 2.0.")
+            .defineInRange("chainUpgradedRadiusBonus", 2.0, 0.0, 16.0);
+    private static final ForgeConfigSpec.DoubleValue CHAIN_UPGRADED_AREA_SCALE = BUILDER
+            .comment("Storm/Rift duration scale when Overcharged. Default: 1.5 (+50%).")
+            .defineInRange("chainUpgradedAreaScale", 1.5, 0.5, 10.0);
+    private static final ForgeConfigSpec.IntValue CHAIN_OUT_OF_COMBAT_TICKS = BUILDER
+            .comment("Ticks without any elemental action before the chain quietly dissolves out of combat. Default: 200 (10s).")
+            .defineInRange("chainOutOfCombatClearTicks", 200, 0, 12000);
+    private static final ForgeConfigSpec.IntValue CHAIN_GROUP_SCAN_INTERVAL = BUILDER
+            .comment("Ticks between group-overflow scans (performance throttle for the 8-block entity scan). Default: 10.")
+            .defineInRange("chainGroupScanInterval", 10, 1, 100);
+    private static final ForgeConfigSpec.IntValue CHAIN_HUD_Y_OFFSET = BUILDER
+            .comment("Vertical offset (GUI pixels) of the chain timeline HUD above the hotbar. Positive = higher. Default: 0.")
+            .defineInRange("chainHudYOffset", 0, -40, 40);
+    private static final ForgeConfigSpec.BooleanValue CHAIN_HUD_MINIMAL = BUILDER
+            .comment("Minimal chain HUD: hide the timeline by default, fade it in only when attention is needed (maturity window, decline, overflow charged).")
+            .define("chainHudMinimal", false);
+
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
     public static boolean logDirtBlock;
@@ -369,10 +454,26 @@ public class Config {
     public static String magicNumberIntroduction;
     public static Set<Item> items;
     public static boolean playerShieldHud;
+    public static int playerShieldHudXOffset;
+    public static int playerShieldHudYOffset;
     public static boolean playerBuffHud;
+    public static int playerBuffHudXOffset;
+    public static int playerBuffHudYOffset;
+    public static boolean playerBuffHudImmersive;
     public static boolean monsterShieldHud;
     public static boolean monsterAuraHud;
+    public static boolean monsterBreakHud;
     public static boolean elementEnergyHud;
+    /** 原命连携时间轴 HUD 开关（v2） */
+    public static boolean chainTimelineHud;
+    /** 原命连携中央弹字 HUD 开关（v2.2） */
+    public static boolean chainTitleHud;
+    /** 原命连携世界浮动文字 HUD 开关（v2.2） */
+    public static boolean chainWorldTextHud;
+    /** 原命连携时间轴 HUD 垂直偏移（v2.1） */
+    public static int chainHudYOffset;
+    /** 原命连携极简 HUD：平时隐藏，注意力事件时淡入（v2.2） */
+    public static boolean chainHudMinimal;
 
     private static boolean validateItemName(final Object obj) {
         if (!(obj instanceof final String itemName)) {
@@ -406,26 +507,29 @@ public class Config {
         LightLevelManager.reloadDimensionConfig(DIMENSION_LIGHT_OFFSETS.get(), OTHER_DIMENSION_OFFSET.get());
         LightLevelManager.reloadBiomeConfig(BIOME_BASE_LIGHTS.get(), BIOME_LIGHT_GRADIENTS.get());
         // 元素护盾黑名单与生成权重
-        Map<ElementType, Integer> shieldWeights = new EnumMap<>(ElementType.class);
-        shieldWeights.put(ElementType.SOLAR, SHIELD_WEIGHT_SOLAR.get());
-        shieldWeights.put(ElementType.ARC, SHIELD_WEIGHT_ARC.get());
-        shieldWeights.put(ElementType.VOID, SHIELD_WEIGHT_VOID.get());
-        shieldWeights.put(ElementType.STASIS, SHIELD_WEIGHT_STASIS.get());
-        shieldWeights.put(ElementType.STRAND, SHIELD_WEIGHT_STRAND.get());
-        shieldWeights.put(ElementType.SINKSTAR, SHIELD_WEIGHT_SINKSTAR.get());
-        shieldWeights.put(ElementType.MISTFLOW, SHIELD_WEIGHT_MISTFLOW.get());
-        shieldWeights.put(ElementType.PRISM, SHIELD_WEIGHT_PRISM.get());
+        Map<Element, Integer> shieldWeights = new HashMap<>();
+        shieldWeights.put(Elements.SOLAR, SHIELD_WEIGHT_SOLAR.get());
+        shieldWeights.put(Elements.ARC, SHIELD_WEIGHT_ARC.get());
+        shieldWeights.put(Elements.VOID, SHIELD_WEIGHT_VOID.get());
+        shieldWeights.put(Elements.STASIS, SHIELD_WEIGHT_STASIS.get());
+        shieldWeights.put(Elements.STRAND, SHIELD_WEIGHT_STRAND.get());
+        shieldWeights.put(Elements.SINKSTAR, SHIELD_WEIGHT_SINKSTAR.get());
+        shieldWeights.put(Elements.MISTFLOW, SHIELD_WEIGHT_MISTFLOW.get());
+        shieldWeights.put(Elements.TIDE, SHIELD_WEIGHT_TIDE.get());
+        shieldWeights.put(Elements.MOON, SHIELD_WEIGHT_MOON.get());
+        shieldWeights.put(Elements.KINETIC, SHIELD_WEIGHT_KINETIC.get());
+        shieldWeights.put(Elements.PRISM, SHIELD_WEIGHT_PRISM.get());
         ElementManager.reloadShieldConfig(SHIELD_BLACKLIST.get(), shieldWeights);
         // 元素充能随机元素权重
-        Map<ElementType, Integer> elementWeights = new EnumMap<>(ElementType.class);
-        elementWeights.put(ElementType.SOLAR, ELEMENT_WEIGHT_SOLAR.get());
-        elementWeights.put(ElementType.ARC, ELEMENT_WEIGHT_ARC.get());
-        elementWeights.put(ElementType.VOID, ELEMENT_WEIGHT_VOID.get());
-        elementWeights.put(ElementType.STASIS, ELEMENT_WEIGHT_STASIS.get());
-        elementWeights.put(ElementType.STRAND, ELEMENT_WEIGHT_STRAND.get());
-        elementWeights.put(ElementType.SINKSTAR, ELEMENT_WEIGHT_SINKSTAR.get());
-        elementWeights.put(ElementType.MISTFLOW, ELEMENT_WEIGHT_MISTFLOW.get());
-        elementWeights.put(ElementType.PRISM, ELEMENT_WEIGHT_PRISM.get());
+        Map<Element, Integer> elementWeights = new HashMap<>();
+        elementWeights.put(Elements.SOLAR, ELEMENT_WEIGHT_SOLAR.get());
+        elementWeights.put(Elements.ARC, ELEMENT_WEIGHT_ARC.get());
+        elementWeights.put(Elements.VOID, ELEMENT_WEIGHT_VOID.get());
+        elementWeights.put(Elements.STASIS, ELEMENT_WEIGHT_STASIS.get());
+        elementWeights.put(Elements.STRAND, ELEMENT_WEIGHT_STRAND.get());
+        elementWeights.put(Elements.SINKSTAR, ELEMENT_WEIGHT_SINKSTAR.get());
+        elementWeights.put(Elements.MISTFLOW, ELEMENT_WEIGHT_MISTFLOW.get());
+        elementWeights.put(Elements.PRISM, ELEMENT_WEIGHT_PRISM.get());
         ElementManager.reloadElementWeights(elementWeights);
         ElementManager.reloadAttackConfig(MONSTER_ELEMENTAL_ATTACKS.get(), MONSTER_ELEMENTAL_ATTACK_CHANCE.get());
         // 元素抗性/弱点表
@@ -446,9 +550,15 @@ public class Config {
                 PLAYER_SHIELD_REGEN_DELAY.get(), PLAYER_SHIELD_REGEN_RATE.get(),
                 PLAYER_SHIELD_ELEMENT_FACTOR.get());
         playerShieldHud = PLAYER_SHIELD_HUD.get();
+        playerShieldHudXOffset = PLAYER_SHIELD_HUD_X_OFFSET.get();
+        playerShieldHudYOffset = PLAYER_SHIELD_HUD_Y_OFFSET.get();
         playerBuffHud = PLAYER_BUFF_HUD.get();
+        playerBuffHudXOffset = PLAYER_BUFF_HUD_X_OFFSET.get();
+        playerBuffHudYOffset = PLAYER_BUFF_HUD_Y_OFFSET.get();
+        playerBuffHudImmersive = PLAYER_BUFF_HUD_IMMERSIVE.get();
         monsterShieldHud = MONSTER_SHIELD_HUD.get();
         monsterAuraHud = MONSTER_AURA_HUD.get();
+        monsterBreakHud = MONSTER_BREAK_HUD.get();
         elementEnergyHud = ELEMENT_ENERGY_HUD.get();
         LightLevelManager.reloadDamageConfig(
                 DEALT_OVERLEVEL_STEP.get(), DEALT_OVERLEVEL_CAP.get(),
@@ -459,5 +569,23 @@ public class Config {
         LightLevelManager.setDebugEnabled(DEBUG_LIGHT_DAMAGE.get());
         LightLevelManager.setHudEnabled(SHOW_LIGHT_HUD.get());
         LightLevelManager.setNonTinkerWeaponLight(NON_TINKERS_WEAPON_LIGHT.get());
+        // 原命连携（v2）
+        chainTimelineHud = CHAIN_TIMELINE_HUD.get();
+        chainTitleHud = CHAIN_TITLE_HUD.get();
+        chainWorldTextHud = CHAIN_WORLD_TEXT_HUD.get();
+        chainHudYOffset = CHAIN_HUD_Y_OFFSET.get();
+        chainHudMinimal = CHAIN_HUD_MINIMAL.get();
+        org.tp.tcdex.chain.ChainManager.reloadFromConfig(
+                (float) (double) CHAIN_CONTRIBUTION_CAP.get(),
+                CHAIN_MOMENTUM_GROWTH_END.get(), CHAIN_MOMENTUM_MATURITY_END.get(),
+                (float) (double) CHAIN_MOMENTUM_GROWTH.get(),
+                (float) (double) CHAIN_MOMENTUM_PEAK.get(),
+                (float) (double) CHAIN_MOMENTUM_DECAY_MIN.get(),
+                (float) (double) CHAIN_TIER2_MULT.get(),
+                (float) (double) CHAIN_TIER3_MULT.get(),
+                (float) (double) CHAIN_UPGRADED_DAMAGE.get(),
+                (float) (double) CHAIN_UPGRADED_RADIUS.get(),
+                (float) (double) CHAIN_UPGRADED_AREA_SCALE.get(),
+                CHAIN_OUT_OF_COMBAT_TICKS.get(), CHAIN_GROUP_SCAN_INTERVAL.get());
     }
 }

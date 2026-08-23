@@ -1,6 +1,6 @@
 package org.tp.tcdex.chain;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.reaction.ReactionType;
 
 /**
@@ -16,12 +16,12 @@ import org.tp.tcdex.reaction.ReactionType;
  * @param radius     范围（格）
  * @param intensity  强度/等级
  */
-public record ComboEffect(ElementType first, ElementType second,
+public record ComboEffect(Element first, Element second,
                           String nameCn, String nameEn,
                           ReactionType type,
                           float damage, int duration, float radius, float intensity) {
 
-    public boolean matches(ElementType a, ElementType b) {
-        return (first == a && second == b) || (first == b && second == a);
+    public boolean matches(Element a, Element b) {
+        return (first.equals(a) && second.equals(b)) || (first.equals(b) && second.equals(a));
     }
 }

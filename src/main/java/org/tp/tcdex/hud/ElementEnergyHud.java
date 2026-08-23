@@ -9,7 +9,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Config;
 import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 /**
  * 元素能量 HUD：在屏幕下方显示元素能量条与当前爆发元素。
@@ -22,12 +22,12 @@ public class ElementEnergyHud {
     private static float energy;
     private static float maxEnergy;
     private static float rechargeEfficiency;
-    private static byte burstElement;
+    private static org.tp.tcdex.element.Element burstElement;
 
     private ElementEnergyHud() {
     }
 
-    public static void sync(float energy, float maxEnergy, float rechargeEfficiency, byte burstElement) {
+    public static void sync(float energy, float maxEnergy, float rechargeEfficiency, org.tp.tcdex.element.Element burstElement) {
         ElementEnergyHud.energy = energy;
         ElementEnergyHud.maxEnergy = Math.max(1.0f, maxEnergy);
         ElementEnergyHud.rechargeEfficiency = rechargeEfficiency;
@@ -68,10 +68,9 @@ public class ElementEnergyHud {
         graphics.fill(x, y, x + (int) (barWidth * ratio), y + barHeight, color);
 
         // 当前爆发元素缩写（可选的简单文字由 TcdexBuffHud 展示，这里只画条）
-        if (burstElement > 0 && burstElement <= ElementType.values().length) {
-            ElementType element = ElementType.values()[burstElement - 1];
-            String name = element.getId().substring(0, 1).toUpperCase();
-            graphics.drawString(mc.font, name, x + barWidth + 3, y - 1, element.getColor());
+        if (burstElement != null) {
+            String name = burstElement.getId().substring(0, 1).toUpperCase();
+            graphics.drawString(mc.font, name, x + barWidth + 3, y - 1, burstElement.getColor());
         }
     }
 }

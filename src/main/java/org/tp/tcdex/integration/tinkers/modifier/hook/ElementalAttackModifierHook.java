@@ -1,6 +1,6 @@
 package org.tp.tcdex.integration.tinkers.modifier.hook;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import slimeknights.tconstruct.library.modifiers.ModifierEntry;
 import slimeknights.tconstruct.library.tools.nbt.IToolStackView;
 
@@ -21,7 +21,7 @@ public interface ElementalAttackModifierHook {
      * @param amount  当前元素伤害
      * @return 调整后的伤害
      */
-    default float modifyElementalDamage(IToolStackView tool, ModifierEntry modifier, ElementType element, float amount) {
+    default float modifyElementalDamage(IToolStackView tool, ModifierEntry modifier, Element element, float amount) {
         return amount;
     }
 
@@ -32,14 +32,14 @@ public interface ElementalAttackModifierHook {
      * @param efficiency    当前效率（匹配 ×2 / 不匹配 ×0.5）
      * @return 调整后的效率
      */
-    default float modifyShieldEfficiency(IToolStackView tool, ModifierEntry modifier, ElementType shieldElement, float efficiency) {
+    default float modifyShieldEfficiency(IToolStackView tool, ModifierEntry modifier, Element shieldElement, float efficiency) {
         return efficiency;
     }
 
     /** 合并器：逐个调用所有实现（AllMerger） */
     record AllMerger(Collection<ElementalAttackModifierHook> modules) implements ElementalAttackModifierHook {
         @Override
-        public float modifyElementalDamage(IToolStackView tool, ModifierEntry modifier, ElementType element, float amount) {
+        public float modifyElementalDamage(IToolStackView tool, ModifierEntry modifier, Element element, float amount) {
             for (ElementalAttackModifierHook module : modules) {
                 amount = module.modifyElementalDamage(tool, modifier, element, amount);
             }
@@ -47,7 +47,7 @@ public interface ElementalAttackModifierHook {
         }
 
         @Override
-        public float modifyShieldEfficiency(IToolStackView tool, ModifierEntry modifier, ElementType shieldElement, float efficiency) {
+        public float modifyShieldEfficiency(IToolStackView tool, ModifierEntry modifier, Element shieldElement, float efficiency) {
             for (ElementalAttackModifierHook module : modules) {
                 efficiency = module.modifyShieldEfficiency(tool, modifier, shieldElement, efficiency);
             }

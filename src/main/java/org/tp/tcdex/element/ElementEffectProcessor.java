@@ -14,15 +14,15 @@ import javax.annotation.Nullable;
 public interface ElementEffectProcessor {
 
     /** 元素状态被施加到目标身上时调用 */
-    default void onApply(LivingEntity target, ElementType element, float stacks, int duration) {
+    default void onApply(LivingEntity target, Element element, float stacks, int duration) {
     }
 
     /** 元素状态在目标身上每 tick 结算时调用（服务端） */
-    default void onTick(LivingEntity entity, ElementType element, ElementStatus status) {
+    default void onTick(LivingEntity entity, Element element, ElementStatus status) {
     }
 
     /** 目标受到攻击时调用，用于关键词结算（如 Shatter / Volatile / Jolt / 月净化） */
-    default void onHurt(LivingEntity target, ElementType element, @Nullable ElementType attackElement,
+    default void onHurt(LivingEntity target, Element element, @Nullable Element attackElement,
                         float amount, @Nullable LivingEntity attacker) {
     }
 }

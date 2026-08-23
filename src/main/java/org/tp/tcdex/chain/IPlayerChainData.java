@@ -1,6 +1,6 @@
 package org.tp.tcdex.chain;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import java.util.List;
 
@@ -18,10 +18,10 @@ public interface IPlayerChainData {
     List<ChainEntry> getFocusChain();
 
     /** 向主链添加一次元素行为 */
-    void addElement(ElementType element, long now, float contribution);
+    void addElement(Element element, long now, float contribution);
 
     /** 向焦点链添加一次元素行为 */
-    void addFocusElement(ElementType element, long now, float contribution);
+    void addFocusElement(Element element, long now, float contribution);
 
     /** 设置当前焦点目标实体 id（-1 表示无） */
     void setFocusTargetEntityId(int entityId);
@@ -73,4 +73,21 @@ public interface IPlayerChainData {
 
     /** 移除超过持续时间的过期连携记录 */
     void removeExpired(long now, int lifetimeTicks);
+
+    // ===== v2：风险回报模型支持 =====
+
+    /** 记录一次元素行为时间（用于脱战自动溃散判定） */
+    void markAction(long now);
+
+    /** 最近一次元素行为的世界时间（从未行动过返回 {@link #ACTION_NEVER}） */
+    long getLastActionTime();
+
+    /** 群体连携扫描节流：下次允许扫描的世界时间 */
+    int getNextGroupScanTime();
+
+    /** 设置群体连携扫描节流时间点 */
+    void setNextGroupScanTime(int time);
+
+    /** 从未行动过的哨兵值 */
+    long ACTION_NEVER = -1L;
 }

@@ -22,6 +22,7 @@ import org.tp.tcdex.network.PlayerStateSyncPacket;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
+import org.tp.tcdex.element.Element;
 
 /**
  * 玩家护盾事件：受击扣盾 / 攻击记录 / 每 tick 回复 / 定期同步客户端。
@@ -182,8 +183,8 @@ public class PlayerShieldEvents {
             devourTicks = devour.getDuration();
         }
 
-        org.tp.tcdex.element.ElementType currentBurst = ElementEnergyManager.getCurrentElement(player);
-        byte burstElement = (byte) (currentBurst != null ? currentBurst.ordinal() + 1 : 0);
+        org.tp.tcdex.element.Element currentBurst = ElementEnergyManager.getCurrentElement(player);
+        String burstElementId = currentBurst != null ? currentBurst.getId() : "";
 
         PacketHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> (net.minecraft.server.level.ServerPlayer) player),
                 new PlayerStateSyncPacket(
@@ -198,7 +199,7 @@ public class PlayerShieldEvents {
                         ElementEnergyManager.getEnergy(player),
                         ElementEnergyManager.MAX_ENERGY,
                         ElementEnergyManager.getRechargeEfficiency(player),
-                        burstElement,
+                        burstElementId,
                         IElementalEntity.of(player).getAllElementStates()));
     }
 }

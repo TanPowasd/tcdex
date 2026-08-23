@@ -17,11 +17,12 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Config;
 import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import org.tp.tcdex.element.ElementManager;
 
 /**
  * 元素附着 HUD（命运2/原神风格）：
@@ -35,19 +36,23 @@ import java.util.Map;
 public class ElementAuraHud {
 
     /** 实体 id → (元素 → 附着量) */
-    private static final Map<Integer, Map<ElementType, Float>> AURA_CACHE = new HashMap<>();
+    private static final Map<Integer, Map<Element, Float>> AURA_CACHE = new HashMap<>();
 
     private ElementAuraHud() {
     }
 
     /** 网络包同步入口 */
-    public static void onAuraSync(int entityId, byte elementId, float aura) {
-        if (elementId <= 0 || elementId > ElementType.values().length) {
+    public static void onAuraSync(int entityId, String elementId, float aura) {
+        if (elementId == null || elementId.isEmpty()) {
             AURA_CACHE.remove(entityId);
             return;
         }
-        ElementType element = ElementType.values()[elementId - 1];
-        Map<ElementType, Float> auras = AURA_CACHE.computeIfAbsent(entityId, k -> new HashMap<>());
+        Element element = org.tp.tcdex.element.ElementManager.parseElement(elementId);
+        if (element == null) {
+            AURA_CACHE.remove(entityId);
+            return;
+        }
+        Map<Element, Float> auras = AURA_CACHE.computeIfAbsent(entityId, k -> new HashMap<>());
         if (aura <= 0) {
             auras.remove(element);
             if (auras.isEmpty()) {
@@ -68,13 +73,13 @@ public class ElementAuraHud {
         if (!(entity instanceof LivingEntity living) || living instanceof Player) {
             return;
         }
-        Map<ElementType, Float> auras = AURA_CACHE.get(living.getId());
+        Map<Element, Float> auras = AURA_CACHE.get(living.getId());
         if (auras == null || auras.isEmpty()) {
             return;
         }
         Component suffix = Component.literal(" [");
         boolean first = true;
-        for (Map.Entry<ElementType, Float> entry : auras.entrySet()) {
+        for (Map.Entry<Element, Float> entry : auras.entrySet()) {
             if (!first) {
                 suffix = suffix.copy().append(Component.literal("+"));
             }
@@ -101,7 +106,7 @@ public class ElementAuraHud {
                 || living instanceof Player || !living.isAlive()) {
             return;
         }
-        Map<ElementType, Float> auras = AURA_CACHE.get(living.getId());
+        Map<Element, Float> auras = AURA_CACHE.get(living.getId());
         if (auras == null || auras.isEmpty()) {
             return;
         }
@@ -110,11 +115,11 @@ public class ElementAuraHud {
         Font font = mc.font;
         var window = event.getWindow();
         int x = window.getGuiScaledWidth() / 2;
-        int y = window.getGuiScaledHeight() / 2 + 22;
+        int y = window.getGuiScaledHeight() / 2 + 28; // 下移 6px：为失衡/破绽量表（MonsterBreakHud）让位
         int index = 0;
 
-        for (Map.Entry<ElementType, Float> entry : auras.entrySet()) {
-            ElementType element = entry.getKey();
+        for (Map.Entry<Element, Float> entry : auras.entrySet()) {
+            Element element = entry.getKey();
             float aura = Math.max(0.0f, entry.getValue());
             String text = Component.translatable("modifier.tcdex.elemental.element." + element.getId()).getString()
                     + " " + String.format("%.1f", aura);
@@ -134,9 +139,9 @@ public class ElementAuraHud {
             AURA_CACHE.clear();
             return;
         }
-        Iterator<Map.Entry<Integer, Map<ElementType, Float>>> it = AURA_CACHE.entrySet().iterator();
+        Iterator<Map.Entry<Integer, Map<Element, Float>>> it = AURA_CACHE.entrySet().iterator();
         while (it.hasNext()) {
-            Map.Entry<Integer, Map<ElementType, Float>> entry = it.next();
+            Map.Entry<Integer, Map<Element, Float>> entry = it.next();
             if (mc.level.getEntity(entry.getKey()) == null) {
                 it.remove();
             }

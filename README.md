@@ -219,6 +219,9 @@ TCDEX 提供以下调试指令：
 /tcdex setlooklight <value>         设置准星目标怪物光等
 /tcdex setelement <element>         设置主手元素充能武器元素
 /tcdex element                      查看准星目标护盾与元素状态
+/tcdex chain show|detonate|finisher|clear   连携链查看/引爆/终结/清空
+/tcdex chain age <ticks>            快进链龄（调试时机倍率）
+/tcdex chain overflow <0-30>        设置群体溢出（30 = 满槽升格）
 ```
 
 开启 `reaction` 调试后，每次触发反应会在相关玩家聊天中显示类似：
@@ -281,26 +284,159 @@ side = "BOTH"
 
 ```java
 // 注册自定义护盾提供器
-TcdexElementAPI.registerShieldProvider(entity -> ElementType.ARC);
+TcdexElementAPI.registerShieldProvider(entity -> Elements.ARC);
 
 // 护盾黑名单
 TcdexElementAPI.addShieldBlacklist("minecraft:slime");
 
 // 权重
-TcdexElementAPI.setShieldWeight(ElementType.SOLAR, 3);
-TcdexElementAPI.setElementWeight(ElementType.VOID, 2);
+TcdexElementAPI.setShieldWeight(Elements.SOLAR, 3);
+TcdexElementAPI.setElementWeight(Elements.VOID, 2);
 
 // 读取实体元素数据
 IElementalEntity data = TcdexElementAPI.getEntityElementData(entity);
-data.addElementState(ElementType.SOLAR, 25, 100);
+data.addElementState(Elements.SOLAR, 25, 100);
 
 // 查询/注册抗性
-TcdexElementAPI.getResistance(entity, ElementType.VOID);
-TcdexElementAPI.registerResistance("iceandfire:fire_dragon", ElementType.SOLAR, 0.3f);
+TcdexElementAPI.getResistance(entity, Elements.VOID);
+TcdexElementAPI.registerResistance("iceandfire:fire_dragon", Elements.SOLAR, 0.3f);
 
 // 元素伤害
-DamageSource solar = ModDamageSources.element(attacker, ElementType.SOLAR);
+DamageSource solar = ModDamageSources.element(attacker, Elements.SOLAR);
 ```
+
+### 动态元素体系（Element / Elements）
+
+当前已完成全项目从 Java 枚举到动态身份注册表的迁移：
+
+```java
+Element element = Elements.SOLAR;
+Element custom = ElementRegistry.getElement("solar");
+```
+
+- `Element`：动态元素身份，基于字符串 id；
+- `Elements`：内置元素常量；
+- `ElementRegistry`：动态元素身份注册表；
+- `ElementType`：已废弃的兼容层，仅保留给旧 API / 外部附属 Mod；项目内部已全部迁移到 `Element`/`Elements`。
+
+当前可用的元素注册表：
+
+| 注册表 | 作用 |
+|---|---|
+| `ElementRegistry` | 元素身份 + ElementDefinition |
+| `ElementBehaviorRegistry` | 元素行为包 |
+| `ElementKeywordRegistry` | 关键词处理器 |
+| `ElementBreakEffectRegistry` | 破绽类型效果 |
+| `ElementBurstRegistry` | 元素爆发效果 |
+| `ElementDamageTypeRegistry` | 元素伤害类型 |
+
+对外 API：
+
+```java
+TcdexElementAPI.registerElementIdentity(Element element);
+TcdexElementAPI.registerNewElement("mymod:fire", ElementCategory.LIGHT); // 创建并注册全新动态元素
+TcdexElementAPI.getElement(String id);
+TcdexElementAPI.registerElementBehavior(type, behavior);
+TcdexElementAPI.registerElementKeywordHandler(type, handler);
+TcdexElementAPI.registerElementBreakEffect(type, effect);
+TcdexElementAPI.registerElementBurst(type, effect);
+TcdexElementAPI.registerElementDamageType(type, damageType);
+```
+
+---
+
+### 完整自定义元素 API
+
+附属 Mod 可以一次注册完整战斗链：元素定义 + 行为 + 处理器 + 关键词 + 破绽 + 爆发 + 伤害类型：
+
+```java
+TcdexElementAPI.registerCustomElement(
+        CustomElement.builder(Elements.SOLAR, "solar", ElementCategory.LIGHT)
+                .displayName("自定义烈日")
+                .color(0xFFFFAA00)
+                .particle(ParticleTypes.FLAME)
+                .stacksPerHit(20f)
+                .stateDuration(120)
+                .doTPerStack(0.02f)
+                .auraPerHit(1.2f)
+                .counter(Elements.ARC)
+                .addKeyword("ignite")
+                .behavior(new MySolarBehavior())
+                .processor(new MySolarProcessor())
+                .keywordHandler(context -> context.getAmount())
+                .breakEffect(new MyBreakEffect())
+                .burstEffect((level, player, targets, element) -> {})
+                .damageType(ResourceKey.create(Registries.DAMAGE_TYPE, new ResourceLocation("tcdex", "solar")))
+                .build());
+```
+
+单次调用会注册：
+
+- 元素外观与战斗数值
+- 元素分类 / 充能资格 / 护盾权重
+- 克制关系
+- 关键词列表
+- `ElementBehavior`
+- `ElementEffectProcessor`
+- `ElementKeywordHandler`
+- `ElementBreakEffect`
+- `ElementBurstEffect`
+- `ElementDamageTypeRegistry`
+
+也可以分别注册：
+
+```java
+TcdexElementAPI.registerElement(definition);
+TcdexElementAPI.registerElementBehavior(type, behavior);
+TcdexElementAPI.registerElementEffect(type, processor);
+TcdexElementAPI.registerElementKeywordHandler(type, handler);
+TcdexElementAPI.registerElementBreakEffect(type, effect);
+TcdexElementAPI.registerElementBurst(type, effect);
+TcdexElementAPI.registerElementDamageType(type, damageType);
+```
+
+### JSON 自定义元素
+
+将 JSON 放入：
+
+```text
+config/tcdex-elements/*.json
+```
+
+示例：
+
+```json
+{
+  "type": "solar",
+  "displayName": "自定义烈日",
+  "color": 16744192,
+  "particle": "flame",
+  "stacksPerHit": 20.0,
+  "stateDuration": 120,
+  "doTPerStack": 0.02,
+  "auraPerHit": 1.2,
+  "chargeable": true,
+  "shieldWeight": 1,
+  "counter": "arc",
+  "keywords": ["ignite", "burn"],
+  "environment": "fire",
+  "keyword": "void",
+  "break": "solar",
+  "burst": "solar"
+}
+```
+
+模板字段：
+
+| 字段 | 说明 |
+|---|---|
+| `type` | 要定制/覆盖的现有元素 id |
+| `environment` | `fire` / `slow` / `wet` / `weak` / `arc` / `pull` |
+| `keyword` | 关键词模板：`solar` / `void` / `arc` / `stasis` / `strand` / `prism` |
+| `break` | 破绽模板：`solar` / `arc` / `void` / `stasis` / `strand` / `moon` / `tide` / `kinetic` |
+| `burst` | 爆发模板：`solar` / `arc` / `void` / `stasis` / `strand` / `sinkstar` / `mistflow` |
+
+---
 
 ### 元素反应 API
 
@@ -309,7 +445,7 @@ DamageSource solar = ModDamageSources.element(attacker, ElementType.SOLAR);
 ```java
 // 注册自定义反应（自动双向）
 TcdexReactionAPI.registerReaction(
-        ElementReaction.builder(ElementType.SOLAR, ElementType.ARC, ReactionType.DAMAGE)
+        ElementReaction.builder(Elements.SOLAR, Elements.ARC, ReactionType.DAMAGE)
                 .damage(10f)
                 .radius(2f)
                 .cooldown(40)
@@ -317,16 +453,16 @@ TcdexReactionAPI.registerReaction(
                 .build());
 
 // 查询 / 注销
-ElementReaction reaction = TcdexReactionAPI.findReaction(ElementType.SOLAR, ElementType.ARC);
-TcdexReactionAPI.unregisterReaction(ElementType.SOLAR, ElementType.ARC);
+ElementReaction reaction = TcdexReactionAPI.findReaction(Elements.SOLAR, Elements.ARC);
+TcdexReactionAPI.unregisterReaction(Elements.SOLAR, Elements.ARC);
 
 // 手动触发
-TcdexReactionAPI.triggerReaction(target, ElementType.SOLAR, ElementType.ARC, player);
+TcdexReactionAPI.triggerReaction(target, Elements.SOLAR, Elements.ARC, player);
 
 // 附着量
-TcdexReactionAPI.addAura(target, ElementType.SOLAR, 1.0f, 100);
-float aura = TcdexReactionAPI.getAura(target, ElementType.SOLAR);
-TcdexReactionAPI.consumeAura(target, ElementType.SOLAR, 1.0f);
+TcdexReactionAPI.addAura(target, Elements.SOLAR, 1.0f, 100);
+float aura = TcdexReactionAPI.getAura(target, Elements.SOLAR);
+TcdexReactionAPI.consumeAura(target, Elements.SOLAR, 1.0f);
 ```
 
 ### 原命连携 API
@@ -335,8 +471,8 @@ TcdexReactionAPI.consumeAura(target, ElementType.SOLAR, 1.0f);
 
 ```java
 // 上报元素行为（可用于自定义技能/装备联动）
-TcdexChainAPI.reportElementAction(player, ElementType.SOLAR, ElementActionType.SKILL);
-TcdexChainAPI.reportElementAction(player, ElementType.SOLAR, ElementActionType.SKILL, target);
+TcdexChainAPI.reportElementAction(player, Elements.SOLAR, ElementActionType.SKILL);
+TcdexChainAPI.reportElementAction(player, Elements.SOLAR, ElementActionType.SKILL, target);
 
 // 读取连携状态
 List<ChainEntry> main = TcdexChainAPI.getMainChain(player);
@@ -352,6 +488,12 @@ boolean finished = TcdexChainAPI.tryFinisher(player, target);
 
 // 清空连携
 TcdexChainAPI.clearChain(player);
+
+// v2 风险回报模型查询
+int tier = TcdexChainAPI.getChainTier(player);          // 0=空链 1=引爆 2=风暴 3=崩解
+float momentum = TcdexChainAPI.getMomentumMultiplier(player); // 时机倍率 0.7~1.3
+boolean charged = TcdexChainAPI.isOverflowCharged(player);    // 溢出满槽（升格就绪）
+float charge = TcdexChainAPI.getOverflowCharge(player);       // 溢出充能进度 0~1
 ```
 
 行为类型：
@@ -375,8 +517,8 @@ TcdexChainAPI.clearChain(player);
 TcdexChainRegistry.registerGenericReaction(
         GenericChainReaction.builder("mymod:void_storm")
                 // 自定义匹配条件：例如链中包含虚空和罡流，元素数不少于 3
-                .matches(ctx -> ctx.getElements().contains(ElementType.VOID)
-                        && ctx.getElements().contains(ElementType.MISTFLOW)
+                .matches(ctx -> ctx.getElements().contains(Elements.VOID)
+                        && ctx.getElements().contains(Elements.MISTFLOW)
                         && ctx.getElements().size() >= 3)
                 // 触发时机：链变化、引爆、终结都触发
                 .triggers(ChainTriggerTime.CHAIN_CHANGE,
@@ -428,7 +570,7 @@ TcdexChainRegistry.registerGenericReaction(
 TcdexChainRegistry.registerElementActionSource(new ElementActionSource() {
     @Override
     public boolean matches(Player player, ItemStack stack,
-                           @Nullable LivingEntity target, ElementType element) {
+                           @Nullable LivingEntity target, Element element) {
         return stack.is(MyItems.MY_ELEMENT_WAND.get());
     }
 
@@ -438,6 +580,31 @@ TcdexChainRegistry.registerElementActionSource(new ElementActionSource() {
     }
 });
 ```
+
+#### 注册破绽类型化终结技（v2）
+
+目标进入破绽时固化的来源元素（`IElementalEntity#getBreakSource()`）决定命定终结技形态。
+附属可注册自定义形态或覆盖内置：
+
+```java
+TcdexChainRegistry.registerBreakFinisher(Elements.SOLAR, new BreakFinisher() {
+    @Override
+    public void execute(ServerLevel level, Player player, LivingEntity target,
+                        List<Element> chainElements) {
+        target.setSecondsOnFire(5); // 例如：烈日破绽 → 燃尽终结
+    }
+
+    @Override
+    public String displayName() {
+        return "燃尽终结"; // 弹字显示名（null 时使用注册表默认）
+    }
+});
+
+// 键为 null 时表示「无来源元素」的回落形态；注销并恢复内置：
+TcdexChainRegistry.unregisterBreakFinisher(Elements.SOLAR);
+```
+
+内置形态：烈日=燃尽、电能=过载、虚空=湮灭、冰影=碎裂、缚丝=绞断、月=月蚀、动能=防御崩坏。
 
 ---
 
@@ -535,12 +702,12 @@ TcdexAPI.registerItemLightLevelProvider(new IItemLightLevelProvider() {
 ```java
 IElementalEntity data = IElementalEntity.of(entity);
 
-float stacks = data.getElementStacks(ElementType.SOLAR);
-int duration = data.getElementDuration(ElementType.SOLAR);
-data.addElementState(ElementType.SOLAR, 25, 100);
-data.clearElementState(ElementType.SOLAR);
+float stacks = data.getElementStacks(Elements.SOLAR);
+int duration = data.getElementDuration(Elements.SOLAR);
+data.addElementState(Elements.SOLAR, 25, 100);
+data.clearElementState(Elements.SOLAR);
 
-ElementType shield = data.getShieldElement();
+Element shield = data.getShieldElement();
 float shieldAmount = data.getShieldAmount();
 float overflow = data.consumeShield(damage);
 ```
@@ -608,7 +775,7 @@ public class MyModifier extends TcdexBaseModifier {
                                          ToolAttackContext context, float damageDealt) {
         LivingEntity target = context.getLivingTarget();
         if (target != null) {
-            IElementalEntity.of(target).addElementState(ElementType.SOLAR, 25, 100);
+            IElementalEntity.of(target).addElementState(Elements.SOLAR, 25, 100);
         }
     }
 }
@@ -639,7 +806,7 @@ public class ChainModifier extends TcdexBaseModifier {
     // 元素行为连携贡献 ×1.5
     @Override
     protected float modifierModifyChainContribution(IToolStackView tool, ModifierEntry modifier,
-                                                    ElementType element, ElementActionType actionType,
+                                                    Element element, ElementActionType actionType,
                                                     float contribution) {
         return contribution * 1.5f;
     }
@@ -665,7 +832,7 @@ public class ChainModifier extends TcdexBaseModifier {
     // 引爆后回调：触发自定义联动
     @Override
     protected void modifierOnChainDetonate(IToolStackView tool, ModifierEntry modifier,
-                                           LivingEntity player, List<ElementType> elements,
+                                           LivingEntity player, List<Element> elements,
                                            @Nullable LivingEntity center) {
         // 例如给周围敌人施加自定义效果
     }

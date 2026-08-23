@@ -22,3 +22,6 @@ run
 
 # DataGen cache (generated resources themselves are committed)
 src/generated/resources/.cache
+
+# Local tooling / MCP config
+.dsh

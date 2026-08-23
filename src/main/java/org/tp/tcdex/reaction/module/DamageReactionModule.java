@@ -5,6 +5,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import org.tp.tcdex.affinity.ElementAffinityManager;
 import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.reaction.ElementReaction;
 import org.tp.tcdex.reaction.ElementReactionModule;
@@ -33,6 +34,11 @@ public class DamageReactionModule implements ElementReactionModule {
         LivingEntity source = context.getSource();
         ElementReaction effective = context.getReaction();
         float damage = effective.getDamage() > 0 ? effective.getDamage() : 4.0f;
+        // 元素亲和：反应亲和强化（主/辅助元素参与的反应）
+        if (source instanceof Player player) {
+            damage *= ElementAffinityManager.getReactionMultiplier(player,
+                    effective.getAuraElement(), effective.getTriggerElement());
+        }
         net.minecraft.world.damagesource.DamageSource damageSource = source != null
                 ? ModDamageSources.element(source, effective.getAuraElement())
                 : target.damageSources().magic();

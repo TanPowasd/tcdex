@@ -6,7 +6,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.EntityHitResult;
 import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.modifier.ModifierExclusivity;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.integration.tinkers.modifier.base.TcdexBaseModifier;
@@ -20,6 +20,7 @@ import slimeknights.tconstruct.library.tools.nbt.ModDataNBT;
 import slimeknights.tconstruct.library.tools.nbt.ModifierNBT;
 
 import javax.annotation.Nullable;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 棱镜共鸣 (prism_resonance)：棱镜伤害的专属词条（命运2 Prismatic）。
@@ -60,22 +61,22 @@ public class PrismResonanceModifier extends TcdexBaseModifier {
             return;
         }
         if (target.level() instanceof ServerLevel serverLevel) {
-            serverLevel.sendParticles(ElementType.PRISM.getParticle(),
+            serverLevel.sendParticles(Elements.PRISM.getParticle(),
                     target.getX(), target.getY() + 1.0, target.getZ(),
                     15, 0.3, 0.3, 0.3, 0.1);
         }
-        float stacks = ElementType.PRISM.getStacksPerHit();
-        int duration = ElementType.PRISM.getStateDuration();
+        float stacks = Elements.PRISM.getStacksPerHit();
+        int duration = Elements.PRISM.getStateDuration();
         if (tool != null) {
             for (ModifierEntry entry : tool.getModifierList()) {
                 stacks = entry.getHook(TcdexHooks.ELEMENTAL_STATE_APPLY)
-                        .modifyStateStacks(tool, entry, ElementType.PRISM, stacks);
+                        .modifyStateStacks(tool, entry, Elements.PRISM, stacks);
                 duration = entry.getHook(TcdexHooks.ELEMENTAL_STATE_APPLY)
-                        .modifyStateDuration(tool, entry, ElementType.PRISM, duration);
+                        .modifyStateDuration(tool, entry, Elements.PRISM, duration);
             }
         }
         if (stacks > 0 && duration > 0) {
-            IElementalEntity.of(target).addElementState(ElementType.PRISM, stacks, duration);
+            IElementalEntity.of(target).addElementState(Elements.PRISM, stacks, duration);
         }
     }
 

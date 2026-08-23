@@ -17,11 +17,12 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Config;
 import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import org.tp.tcdex.element.ElementManager;
 
 /**
  * 怪物护盾 HUD（命运2 风格）：
@@ -38,16 +39,16 @@ public class MonsterShieldHud {
     /** 实体 id → 护盾信息（网络包缓存） */
     private static final Map<Integer, ShieldInfo> SHIELD_CACHE = new HashMap<>();
 
-    /** 护盾元素 ordinal + 1（0 = 无盾）与剩余值 */
-    private record ShieldInfo(byte elementId, float amount) {
+    /** 护盾元素 id（空串 = 无盾）与剩余值 */
+    private record ShieldInfo(String elementId, float amount) {
     }
 
     private MonsterShieldHud() {
     }
 
     /** 网络包同步入口 */
-    public static void onShieldSync(int entityId, byte elementId, float amount) {
-        if (elementId == 0 || amount <= 0) {
+    public static void onShieldSync(int entityId, String elementId, float amount) {
+        if (elementId == null || elementId.isEmpty() || amount <= 0) {
             SHIELD_CACHE.remove(entityId);
         } else {
             SHIELD_CACHE.put(entityId, new ShieldInfo(elementId, amount));
@@ -68,7 +69,7 @@ public class MonsterShieldHud {
         if (info == null) {
             return;
         }
-        ElementType element = elementById(info.elementId());
+        Element element = elementById(info.elementId());
         if (element == null) {
             return;
         }
@@ -98,7 +99,7 @@ public class MonsterShieldHud {
         if (info == null) {
             return;
         }
-        ElementType element = elementById(info.elementId());
+        Element element = elementById(info.elementId());
         if (element == null || info.amount() <= 0) {
             return;
         }
@@ -128,11 +129,8 @@ public class MonsterShieldHud {
         }
     }
 
-    /** 按缓存编码解析元素 */
-    private static ElementType elementById(byte id) {
-        if (id <= 0 || id > ElementType.values().length) {
-            return null;
-        }
-        return ElementType.values()[id - 1];
+    /** 按缓存 id 解析元素 */
+    private static Element elementById(String id) {
+        return id == null || id.isEmpty() ? null : org.tp.tcdex.element.ElementManager.parseElement(id);
     }
 }

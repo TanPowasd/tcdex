@@ -1,7 +1,7 @@
 package org.tp.tcdex.api;
 
 import net.minecraft.world.item.ItemStack;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
 
@@ -11,5 +11,5 @@ import javax.annotation.Nullable;
 public interface IElementalWeapon {
 
     @Nullable
-    ElementType getElement(ItemStack stack);
+    Element getElement(ItemStack stack);
 }

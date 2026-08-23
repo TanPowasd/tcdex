@@ -3,6 +3,8 @@ package org.tp.tcdex.element;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 
+import javax.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -10,12 +12,12 @@ import java.util.List;
 /**
  * TCDEX 元素完整定义。
  *
- * <p>这是元素体系重构后的核心数据结构：把原来散落在 {@link ElementType} 和各个事件里的
+ * <p>这是元素体系重构后的核心数据结构：把原来散落在 {@link Element} 和各个事件里的
  * 元素参数统一收拢到一处，并支持后续数据驱动 / Add 包注册。</p>
  */
 public final class ElementDefinition {
 
-    private final ElementType type;
+    private final Element element;
     private final String id;
     private final String displayName;
     private final ElementCategory category;
@@ -27,10 +29,23 @@ public final class ElementDefinition {
     private final float auraPerHit;
     private final boolean pseudo;
     private final boolean reactionParticipant;
+
+    // ===== 重构新增的资格/关系字段（唯一事实源，Manager 层只读取） =====
+
+    /** 是否可以通过「元素充能」获得（玩家武器随机池资格；月/水/棱镜/动能为 false） */
+    private final boolean chargeable;
+
+    /** 护盾随机权重的默认值（配置缺省该元素时的兜底；棱镜默认 0 = Boss 专属，可在配置放开） */
+    private final int shieldWeightDefault;
+
+    /** 克制本元素的元素（null = 无克制位；用于护盾破盾效率 ×3 判定） */
+    @Nullable
+    private final Element counterElement;
+
     private final List<String> keywords;
 
     private ElementDefinition(Builder builder) {
-        this.type = builder.type;
+        this.element = builder.element;
         this.id = builder.id;
         this.displayName = builder.displayName;
         this.category = builder.category;
@@ -42,15 +57,18 @@ public final class ElementDefinition {
         this.auraPerHit = builder.auraPerHit;
         this.pseudo = builder.pseudo;
         this.reactionParticipant = builder.reactionParticipant;
+        this.chargeable = builder.chargeable;
+        this.shieldWeightDefault = builder.shieldWeightDefault;
+        this.counterElement = builder.counterElement;
         this.keywords = Collections.unmodifiableList(new ArrayList<>(builder.keywords));
     }
 
-    public static Builder builder(ElementType type, String id, ElementCategory category) {
-        return new Builder(type, id, category);
+    public static Builder builder(Element element, String id, ElementCategory category) {
+        return new Builder(element, id, category);
     }
 
-    public ElementType getType() {
-        return type;
+    public Element getType() {
+        return element;
     }
 
     public String getId() {
@@ -101,8 +119,24 @@ public final class ElementDefinition {
         return keywords;
     }
 
+    /** 是否可通过元素充能获得（见字段注释） */
+    public boolean isChargeable() {
+        return chargeable;
+    }
+
+    /** 护盾随机权重默认值（配置兜底用） */
+    public int getShieldWeightDefault() {
+        return shieldWeightDefault;
+    }
+
+    /** 克制本元素的元素（null = 无克制位） */
+    @Nullable
+    public Element getCounterElement() {
+        return counterElement;
+    }
+
     public static final class Builder {
-        private final ElementType type;
+        private final Element element;
         private final String id;
         private final ElementCategory category;
         private String displayName;
@@ -114,10 +148,13 @@ public final class ElementDefinition {
         private float auraPerHit = 1.0f;
         private boolean pseudo = false;
         private boolean reactionParticipant = true;
+        private boolean chargeable = true;
+        private int shieldWeightDefault = 1;
+        private Element counterElement;
         private final List<String> keywords = new ArrayList<>();
 
-        private Builder(ElementType type, String id, ElementCategory category) {
-            this.type = type;
+        private Builder(Element element, String id, ElementCategory category) {
+            this.element = element;
             this.id = id;
             this.category = category;
             this.displayName = id;
@@ -165,6 +202,24 @@ public final class ElementDefinition {
 
         public Builder reactionParticipant(boolean reactionParticipant) {
             this.reactionParticipant = reactionParticipant;
+            return this;
+        }
+
+        /** 声明是否可通过元素充能获得（默认 true） */
+        public Builder chargeable(boolean chargeable) {
+            this.chargeable = chargeable;
+            return this;
+        }
+
+        /** 声明护盾随机权重默认值（默认 1；Boss 专属元素设 0） */
+        public Builder shieldWeight(int shieldWeightDefault) {
+            this.shieldWeightDefault = shieldWeightDefault;
+            return this;
+        }
+
+        /** 声明克制本元素的元素（环形克制链由此展开；null = 无克制位） */
+        public Builder counter(Element counterElement) {
+            this.counterElement = counterElement;
             return this;
         }
 

@@ -12,7 +12,7 @@ import org.tp.tcdex.api.GenericChainEffect;
 import org.tp.tcdex.api.GenericChainReaction;
 import org.tp.tcdex.api.TcdexChainRegistry;
 import org.tp.tcdex.damage.ModDamageSources;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.reaction.ElementReactionEngine;
 import org.tp.tcdex.reaction.ReactionType;
@@ -34,7 +34,7 @@ public final class GenericChainReactionExecutor {
      *
      * @return 触发数量
      */
-    public static int trigger(Player player, List<ElementType> elements,
+    public static int trigger(Player player, List<Element> elements,
                               ChainTriggerTime time, @Nullable LivingEntity target) {
         if (player.level().isClientSide || elements.isEmpty()) {
             return 0;
@@ -104,7 +104,7 @@ public final class GenericChainReactionExecutor {
             }
             case DIFFUSION -> {
                 for (LivingEntity targetEntity : areaTargets) {
-                    for (ElementType element : context.getElements()) {
+                    for (Element element : context.getElements()) {
                         IElementalEntity.of(targetEntity).addElementState(element, 1, 100);
                     }
                 }
@@ -113,7 +113,7 @@ public final class GenericChainReactionExecutor {
 
         if (effect.isTriggerReactions()) {
             for (LivingEntity targetEntity : areaTargets) {
-                for (ElementType element : context.getElements()) {
+                for (Element element : context.getElements()) {
                     ElementReactionEngine.tryTriggerReaction(targetEntity, element, player);
                 }
             }

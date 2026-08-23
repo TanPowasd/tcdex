@@ -1,14 +1,14 @@
 package org.tp.tcdex.reaction;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.reaction.module.AmplifyReactionModule;
 import org.tp.tcdex.reaction.module.ControlReactionModule;
 import org.tp.tcdex.reaction.module.DamageReactionModule;
 import org.tp.tcdex.reaction.module.DiffusionReactionModule;
 import org.tp.tcdex.reaction.module.ShieldReactionModule;
 
-import java.util.EnumMap;
 import java.util.Map;
+import java.util.HashMap;
 
 /**
  * 元素反应模块注册中心。
@@ -18,7 +18,7 @@ import java.util.Map;
  */
 public final class ReactionModuleRegistry {
 
-    private static final Map<ElementType, Map<ElementType, ElementReactionModule>> MODULES = new EnumMap<>(ElementType.class);
+    private static final Map<Element, Map<Element, ElementReactionModule>> MODULES = new HashMap<>();
 
     static {
         for (ElementReaction reaction : ElementReactionRegistry.getAllReactions()) {
@@ -33,17 +33,17 @@ public final class ReactionModuleRegistry {
         if (module == null || module.getReaction() == null) {
             return;
         }
-        ElementType aura = module.getReaction().getAuraElement();
-        ElementType trigger = module.getReaction().getTriggerElement();
-        MODULES.computeIfAbsent(aura, k -> new EnumMap<>(ElementType.class))
+        Element aura = module.getReaction().getAuraElement();
+        Element trigger = module.getReaction().getTriggerElement();
+        MODULES.computeIfAbsent(aura, k -> new HashMap<>())
                 .put(trigger, module);
     }
 
-    public static ElementReactionModule find(ElementType aura, ElementType trigger) {
+    public static ElementReactionModule find(Element aura, Element trigger) {
         if (aura == null || trigger == null) {
             return null;
         }
-        Map<ElementType, ElementReactionModule> map = MODULES.get(aura);
+        Map<Element, ElementReactionModule> map = MODULES.get(aura);
         return map == null ? null : map.get(trigger);
     }
 
@@ -67,11 +67,11 @@ public final class ReactionModuleRegistry {
     }
 
     /** 取消注册指定方向的反应模块 */
-    public static void unregister(ElementType aura, ElementType trigger) {
+    public static void unregister(Element aura, Element trigger) {
         if (aura == null || trigger == null) {
             return;
         }
-        Map<ElementType, ElementReactionModule> map = MODULES.get(aura);
+        Map<Element, ElementReactionModule> map = MODULES.get(aura);
         if (map != null) {
             map.remove(trigger);
             if (map.isEmpty()) {

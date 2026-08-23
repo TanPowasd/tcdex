@@ -88,6 +88,8 @@ public class Tcdex {
 
         // 加载 config/tcdex-chain/*.json 简易元素链
         org.tp.tcdex.chain.ChainJsonLoader.loadAll();
+        // 加载 config/tcdex-elements/*.json 自定义元素
+        org.tp.tcdex.element.CustomElementJsonLoader.loadAll();
 
         org.tp.tcdex.integration.IntegrationManager.fireCommonSetup(event);
     }

@@ -8,7 +8,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.damage.ModDamageSources;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
 
@@ -33,7 +33,7 @@ public class ElementReactionEvents {
     }
 
     /** 尝试触发一次元素反应（供外部联动直接调用） */
-    public static void tryTriggerReaction(LivingEntity target, ElementType trigger, @Nullable LivingEntity source) {
+    public static void tryTriggerReaction(LivingEntity target, Element trigger, @Nullable LivingEntity source) {
         ElementReactionEngine.tryTriggerReaction(target, trigger, source);
     }
 
@@ -48,7 +48,7 @@ public class ElementReactionEvents {
         if (!ElementReactionEngine.isEnabled() || event.getEntity().level().isClientSide || event.isCanceled()) {
             return;
         }
-        ElementType trigger = ModDamageSources.getElement(event.getSource());
+        Element trigger = ModDamageSources.getElement(event.getSource());
         if (trigger == null) {
             return;
         }

@@ -11,7 +11,7 @@ import org.tp.tcdex.api.GenericChainEffect;
 import org.tp.tcdex.api.GenericChainReaction;
 import org.tp.tcdex.api.TcdexChainRegistry;
 import org.tp.tcdex.element.ElementManager;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.reaction.ReactionType;
 
 import java.io.IOException;
@@ -85,8 +85,8 @@ public final class ChainJsonLoader {
         ChainTriggerTime[] triggerTimes = parseTriggerTimes(json);
         int minElements = getInt(json, "minElements", 0);
         int maxElements = getInt(json, "maxElements", 0);
-        List<ElementType> contains = parseElements(json, "contains");
-        List<ElementType> exclude = parseElements(json, "exclude");
+        List<Element> contains = parseElements(json, "contains");
+        List<Element> exclude = parseElements(json, "exclude");
         int priority = getInt(json, "priority", 0);
 
         Predicate<GenericChainContext> matcher = ctx -> {
@@ -97,12 +97,12 @@ public final class ChainJsonLoader {
             if (maxElements > 0 && size > maxElements) {
                 return false;
             }
-            for (ElementType element : contains) {
+            for (Element element : contains) {
                 if (!ctx.getElements().contains(element)) {
                     return false;
                 }
             }
-            for (ElementType element : exclude) {
+            for (Element element : exclude) {
                 if (ctx.getElements().contains(element)) {
                     return false;
                 }
@@ -162,11 +162,11 @@ public final class ChainJsonLoader {
         }
     }
 
-    private static List<ElementType> parseElements(JsonObject json, String key) {
-        List<ElementType> result = new ArrayList<>();
+    private static List<Element> parseElements(JsonObject json, String key) {
+        List<Element> result = new ArrayList<>();
         if (json.has(key) && json.get(key).isJsonArray()) {
             for (JsonElement element : json.getAsJsonArray(key)) {
-                ElementType type = ElementManager.parseElement(element.getAsString());
+                Element type = ElementManager.parseElement(element.getAsString());
                 if (type != null) {
                     result.add(type);
                 }

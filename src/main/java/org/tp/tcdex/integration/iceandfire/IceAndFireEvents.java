@@ -10,11 +10,12 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.tp.tcdex.chain.ElementActionType;
 import org.tp.tcdex.chain.ElementCombatEvents;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.energy.ElementEnergyManager;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.reaction.ElementReactionEngine;
 import org.tp.tcdex.shield.ElementalShieldHelper;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 冰与火之舞伤害联动事件（由 IceAndFireIntegration 手动注册）。
@@ -39,7 +40,7 @@ public class IceAndFireEvents {
 
         Entity direct = event.getSource().getDirectEntity();
         Entity source = event.getSource().getEntity();
-        ElementType element = elementFromEntity(direct);
+        Element element = elementFromEntity(direct);
         if (element == null) {
             element = elementFromEntity(source);
         }
@@ -80,7 +81,7 @@ public class IceAndFireEvents {
     }
 
     /** 根据冰火实体注册名解析元素；非冰火实体返回 null */
-    private static ElementType elementFromEntity(Entity entity) {
+    private static Element elementFromEntity(Entity entity) {
         if (entity == null) {
             return null;
         }
@@ -92,29 +93,29 @@ public class IceAndFireEvents {
     }
 
     /** 冰与火之舞实体名 → TCDEX 元素 */
-    private static ElementType matchElement(String path) {
+    private static Element matchElement(String path) {
         String p = path.toLowerCase();
         if (p.contains("fire_dragon") || p.contains("ifrit") || p.contains("salamander") || p.contains("fire")) {
-            return ElementType.SOLAR;
+            return Elements.SOLAR;
         }
         if (p.contains("ice_dragon") || p.contains("frost") || p.contains("snow") || p.contains("ice")) {
-            return ElementType.STASIS;
+            return Elements.STASIS;
         }
         if (p.contains("lightning_dragon") || p.contains("lightning") || p.contains("electric")) {
-            return ElementType.ARC;
+            return Elements.ARC;
         }
         if (p.contains("sea_serpent") || p.contains("amphithere") || p.contains("siren")) {
-            return ElementType.TIDE;
+            return Elements.TIDE;
         }
         if (p.contains("hippogryph") || p.contains("pixie") || p.contains("stymphalian")) {
-            return ElementType.MISTFLOW;
+            return Elements.MISTFLOW;
         }
         if (p.contains("myrmex") || p.contains("hydra")) {
-            return ElementType.STRAND;
+            return Elements.STRAND;
         }
         if (p.contains("deathworm") || p.contains("ghost") || p.contains("lich") || p.contains("troll")
                 || p.contains("cyclops") || p.contains("cockatrice") || p.contains("gorgon")) {
-            return ElementType.VOID;
+            return Elements.VOID;
         }
         return null;
     }

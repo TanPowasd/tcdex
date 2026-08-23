@@ -17,12 +17,13 @@ import org.tp.tcdex.artifact.ArtifactManager;
 import org.tp.tcdex.chain.ElementActionType;
 import org.tp.tcdex.chain.ElementCombatEvents;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 import org.tp.tcdex.element.ElementManager;
 import org.tp.tcdex.transcendence.TranscendenceManager;
 
 import java.util.List;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 元素能量 / 元素充能效率管理器（原神式大招资源）。
@@ -79,21 +80,21 @@ public final class ElementEnergyManager {
 
     // ===== 能量获取 =====
 
-    public static void onPlayerAttack(Player player, ElementType element) {
+    public static void onPlayerAttack(Player player, Element element) {
         if (element != null) {
             player.getPersistentData().putString(LAST_ELEMENT_TAG, element.getId());
         }
         addEnergy(player, HIT_GAIN * getRechargeEfficiency(player));
     }
 
-    public static void onPlayerKill(Player player, ElementType element) {
+    public static void onPlayerKill(Player player, Element element) {
         if (element != null) {
             player.getPersistentData().putString(LAST_ELEMENT_TAG, element.getId());
         }
         addEnergy(player, KILL_GAIN * getRechargeEfficiency(player));
     }
 
-    public static void onPlayerDamagedByElement(Player player, ElementType element) {
+    public static void onPlayerDamagedByElement(Player player, Element element) {
         if (element != null) {
             player.getPersistentData().putString(LAST_ELEMENT_TAG, element.getId());
         }
@@ -103,11 +104,11 @@ public final class ElementEnergyManager {
     // ===== 当前爆发元素 =====
 
     /** 获取玩家当前手持武器对应的元素；无法判定时返回最后使用的元素 */
-    public static ElementType getCurrentElement(Player player) {
+    public static Element getCurrentElement(Player player) {
         if (TinkersBridgeHolder.isAvailable()) {
             var bridge = TinkersBridgeHolder.get();
             for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-                ElementType element = bridge.getWeaponElement(stack);
+                Element element = bridge.getWeaponElement(stack);
                 if (element != null) {
                     return element;
                 }
@@ -123,7 +124,7 @@ public final class ElementEnergyManager {
         if (getEnergy(player) < MAX_ENERGY) {
             return false;
         }
-        ElementType element = getCurrentElement(player);
+        Element element = getCurrentElement(player);
         if (element == null) {
             return false;
         }
@@ -131,7 +132,7 @@ public final class ElementEnergyManager {
         if (TranscendenceManager.isReady(player)) {
             TranscendenceManager.tryActivate(player, now);
             setEnergy(player, 0.0f);
-            ElementCombatEvents.report(player, ElementType.PRISM, ElementActionType.BURST);
+            ElementCombatEvents.report(player, Elements.PRISM, ElementActionType.BURST);
             applyPrismaticBurst(player);
             return true;
         }
@@ -157,81 +158,9 @@ public final class ElementEnergyManager {
         playBurst(player, ParticleTypes.FIREWORK, SoundEvents.DRAGON_FIREBALL_EXPLODE, 60);
     }
 
-    /** 应用七元素爆发效果 */
-    private static void applyBurst(Player player, ElementType element) {
-        Level level = player.level();
-        float radius = 5.0f;
-        List<LivingEntity> targets = level.getEntitiesOfClass(LivingEntity.class,
-                player.getBoundingBox().inflate(radius),
-                e -> e != player && e.isAlive() && !(e instanceof Player));
-
-        switch (element) {
-            case SOLAR -> {
-                for (LivingEntity target : targets) {
-                    target.hurt(player.damageSources().indirectMagic(player, null), 12.0f);
-                    target.setSecondsOnFire(5);
-                }
-                playBurst(player, ParticleTypes.FLAME, SoundEvents.GENERIC_EXPLODE, 30);
-            }
-            case ARC -> {
-                int count = 0;
-                for (LivingEntity target : targets) {
-                    if (count >= 5) {
-                        break;
-                    }
-                    target.hurt(player.damageSources().indirectMagic(player, null), 8.0f);
-                    target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 60, 2, false, true));
-                    count++;
-                }
-                playBurst(player, ParticleTypes.ELECTRIC_SPARK, SoundEvents.LIGHTNING_BOLT_THUNDER, 30);
-            }
-            case VOID -> {
-                for (LivingEntity target : targets) {
-                    target.hurt(player.damageSources().indirectMagic(player, null), 10.0f);
-                    target.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 100, 2, false, true));
-                }
-                playBurst(player, ParticleTypes.SCULK_SOUL, SoundEvents.WITHER_HURT, 30);
-            }
-            case STASIS -> {
-                for (LivingEntity target : targets) {
-                    target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 120, 6, false, true));
-                    target.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 120, 3, false, true));
-                    if (target instanceof net.minecraft.world.entity.Mob mob) {
-                        mob.getNavigation().stop();
-                    }
-                }
-                playBurst(player, ParticleTypes.SNOWFLAKE, SoundEvents.GLASS_BREAK, 30);
-            }
-            case STRAND -> {
-                for (LivingEntity target : targets) {
-                    target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 100, 5, false, true));
-                    target.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 100, 2, false, true));
-                }
-                playBurst(player, ParticleTypes.ENCHANT, SoundEvents.ENDERMAN_TELEPORT, 30);
-            }
-            case SINKSTAR -> {
-                for (LivingEntity target : targets) {
-                    Vec3 toCenter = player.position().subtract(target.position()).normalize().scale(1.2);
-                    target.setDeltaMovement(target.getDeltaMovement().add(toCenter));
-                    target.hurtMarked = true;
-                    target.hurt(player.damageSources().indirectMagic(player, null), 8.0f);
-                }
-                playBurst(player, ParticleTypes.END_ROD, SoundEvents.WITHER_BREAK_BLOCK, 30);
-            }
-            case MISTFLOW -> {
-                for (LivingEntity target : targets) {
-                    target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 80, 3, false, true));
-                    target.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 80, 0, false, true));
-                }
-                playBurst(player, ParticleTypes.CLOUD, SoundEvents.FIREWORK_ROCKET_LAUNCH, 30);
-            }
-            default -> {
-                for (LivingEntity target : targets) {
-                    target.hurt(player.damageSources().indirectMagic(player, null), 10.0f);
-                }
-                playBurst(player, ParticleTypes.FIREWORK, SoundEvents.GENERIC_EXPLODE, 30);
-            }
-        }
+    /** 应用七元素爆发效果（阶段 2：通过 ElementBurstRegistry 分派） */
+    private static void applyBurst(Player player, Element element) {
+        org.tp.tcdex.element.ElementBurstRegistry.execute(player.level(), player, element);
     }
 
     private static void playBurst(Player player, ParticleOptions particle, SoundEvent sound, int count) {

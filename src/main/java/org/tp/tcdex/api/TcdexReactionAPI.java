@@ -3,7 +3,7 @@ package org.tp.tcdex.api;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import org.tp.tcdex.element.ElementManager;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.player.reaction.IPlayerReactionModifiers;
 import org.tp.tcdex.player.reaction.PlayerReactionModifiersCapability;
@@ -34,7 +34,7 @@ public final class TcdexReactionAPI {
         ElementReactionRegistry.register(reaction);
         ReactionModuleRegistry.ensure(reaction);
         // 二元反应会自动注册反向，这里同时确保反向也有默认模块
-        if (reaction.getCatalystElement() == null && reaction.getAuraElement() != reaction.getTriggerElement()) {
+        if (reaction.getCatalystElement() == null && !reaction.getAuraElement().equals(reaction.getTriggerElement())) {
             ElementReaction reverse = ElementReactionRegistry.find(reaction.getTriggerElement(), reaction.getAuraElement());
             ReactionModuleRegistry.ensure(reverse);
         }
@@ -46,21 +46,21 @@ public final class TcdexReactionAPI {
     }
 
     /** 取消注册一条反应（同时移除反向与对应的反应模块） */
-    public static void unregisterReaction(ElementType aura, ElementType trigger) {
+    public static void unregisterReaction(Element aura, Element trigger) {
         ElementReaction removed = ElementReactionRegistry.unregister(aura, trigger);
         if (removed == null) {
             return;
         }
         ReactionModuleRegistry.unregister(aura, trigger);
         // 二元反应注册时会自动注册反向，这里同步清理反向模块
-        if (removed.getCatalystElement() == null && removed.getAuraElement() != removed.getTriggerElement()) {
+        if (removed.getCatalystElement() == null && !removed.getAuraElement().equals(removed.getTriggerElement())) {
             ReactionModuleRegistry.unregister(removed.getTriggerElement(), removed.getAuraElement());
         }
     }
 
     /** 查询已有元素 aura 被 trigger 触发时是否存在反应 */
     @Nullable
-    public static ElementReaction findReaction(ElementType aura, ElementType trigger) {
+    public static ElementReaction findReaction(Element aura, Element trigger) {
         return ElementReactionRegistry.find(aura, trigger);
     }
 
@@ -104,7 +104,7 @@ public final class TcdexReactionAPI {
      *
      * @return 是否成功触发
      */
-    public static boolean triggerReaction(LivingEntity target, ElementType aura, ElementType trigger, @Nullable LivingEntity source) {
+    public static boolean triggerReaction(LivingEntity target, Element aura, Element trigger, @Nullable LivingEntity source) {
         ElementReaction reaction = ElementReactionRegistry.find(aura, trigger);
         if (reaction == null) {
             return false;
@@ -113,29 +113,29 @@ public final class TcdexReactionAPI {
     }
 
     /** 自动尝试触发：遍历目标身上已有附着，寻找可用反应 */
-    public static void tryTriggerReaction(LivingEntity target, ElementType trigger, @Nullable LivingEntity source) {
+    public static void tryTriggerReaction(LivingEntity target, Element trigger, @Nullable LivingEntity source) {
         ElementReactionEngine.tryTriggerReaction(target, trigger, source);
     }
 
     // ===== 附着量 =====
 
     /** 获取实体某元素当前附着量 */
-    public static float getAura(LivingEntity entity, ElementType type) {
+    public static float getAura(LivingEntity entity, Element type) {
         return IElementalEntity.of(entity).getAura(type);
     }
 
     /** 给实体增加指定元素的附着量并设置/刷新状态时长 */
-    public static void addAura(LivingEntity entity, ElementType type, float amount, int duration) {
+    public static void addAura(LivingEntity entity, Element type, float amount, int duration) {
         IElementalEntity.of(entity).addAura(type, amount, duration);
     }
 
     /** 消耗实体某元素附着量，返回实际消耗值 */
-    public static float consumeAura(LivingEntity entity, ElementType type, float amount) {
+    public static float consumeAura(LivingEntity entity, Element type, float amount) {
         return IElementalEntity.of(entity).consumeAura(type, amount);
     }
 
     /** 清除实体某元素附着（同时清除该元素状态） */
-    public static void clearAura(LivingEntity entity, ElementType type) {
+    public static void clearAura(LivingEntity entity, Element type) {
         IElementalEntity.of(entity).clearElementState(type);
     }
 

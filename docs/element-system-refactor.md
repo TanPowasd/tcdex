@@ -20,7 +20,7 @@
 | 特殊元素 | KINETIC | 动能 | 现有“无元素” | 纯物理，不参与反应 |
 | 特殊元素 | PRISM | 棱镜 | 现有 PRISM | 万色棱镜，可参与特殊反应 |
 
-> 动能建议继续作为“无元素”伪元素处理，不进入 `ElementType` 主枚举，避免破坏现有 `null = 动能` 的伤害流程。
+> 动能建议继续作为“无元素”伪元素处理，不注册为正式动态元素身份（仅保留 `Elements.KINETIC` 伪元素），避免破坏现有 `null = 动能` 的伤害流程。
 
 ---
 
@@ -37,30 +37,28 @@ public enum ElementCategory {
 }
 ```
 
-### 2.2 `ElementType`
+### 2.2 `Element`
 
-现有枚举保留英文 ID，增加 `MOON`：
+元素身份改为动态类，不再是枚举：
 
 ```java
-public enum ElementType {
-    SOLAR,      // 烈日
-    VOID,       // 虚空
-    ARC,        // 电能
-    STASIS,     // 冰影
-    STRAND,     // 缚丝
-    MOON,       // 月（新增）
-    MISTFLOW,   // 罡流
-    TIDE,       // 水
-    SINKSTAR,   // 落星
-    PRISM       // 棱镜
+public final class Element {
+    private final String id;
+    private final ElementCategory category;
+    // equals/hashCode 以 id 为准
 }
+
+// 内置常量
+public static final Element SOLAR = new Element("solar", ElementCategory.LIGHT);
+public static final Element VOID  = new Element("void",  ElementCategory.LIGHT);
+// ... ARC / STASIS / STRAND / MOON / MISTFLOW / TIDE / SINKSTAR / PRISM / KINETIC
 ```
 
 ### 2.3 `ElementDefinition`
 
 ```java
 public final class ElementDefinition {
-    private final ElementType type;
+    private final Element type;
     private final String id;               // 注册名：solar / arc / void / moon ...
     private final String displayName;      // 中文显示名：烈日 / 电能 / 月 ...
     private final ElementCategory category;
@@ -82,7 +80,7 @@ public final class ElementDefinition {
 ```java
 public final class ElementRegistry {
     public static void register(ElementDefinition definition);
-    public static ElementDefinition get(ElementType type);
+    public static ElementDefinition get(Element type);
     public static ElementDefinition getById(String id);
     public static Collection<ElementDefinition> all();
     public static Collection<ElementDefinition> byCategory(ElementCategory category);
@@ -197,7 +195,7 @@ public final class ElementRegistry {
 ```text
 element/
 ├── ElementCategory.java
-├── ElementType.java
+├── Element.java
 ├── ElementDefinition.java
 ├── ElementRegistry.java
 ├── ElementKeyword.java
@@ -238,7 +236,7 @@ element/
 ## 6. 迁移步骤
 
 1. 新增 `ElementCategory`、`ElementDefinition`、`ElementRegistry`。
-2. 更新 `ElementType`：加入 `MOON`，保留现有英文 ID。
+2. 更新 `Element`：加入 `MOON`，保留现有英文 ID。
 3. 将 `ElementManager` 中的抗性、护盾、权重、怪物攻击拆分到独立 Manager。
 4. 将 `ElementalStateEvents` 中的关键词逻辑迁移到 `ElementEffectProcessor`。
 5. 将 `ElementReactionEvents` 拆成 `ReactionEngine` + `ReactionRegistry`。
@@ -253,7 +251,7 @@ element/
 
 - [x] 新增 `ElementCategory`
 - [x] 新增 `ElementDefinition` / `ElementRegistry`
-- [x] `ElementType` 新增 `MOON`
+- [x] `Element` 新增 `MOON`
 - [x] `ModDamageSources` 新增 MOON 伤害类型
 - [x] `ElementManager` 拆分为门面，内部委托给：
   - `ElementResistanceManager`
@@ -267,7 +265,7 @@ element/
 
 ## 7. 兼容性策略
 
-- 保留 `ElementType.SOLAR / VOID / ARC / STASIS / STRAND / MISTFLOW / TIDE / SINKSTAR / PRISM`。
+- 保留 `Elements.SOLAR / VOID / ARC / STASIS / STRAND / MISTFLOW / TIDE / SINKSTAR / PRISM`。
 - `MISTFLOW` 显示名从“岚流”改为“罡流”。
 - `TIDE` 显示名从“潮汐”改为“水”。
 - `SINKSTAR` 显示名从“沉星”改为“落星”。

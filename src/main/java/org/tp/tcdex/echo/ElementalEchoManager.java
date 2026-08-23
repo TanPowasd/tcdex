@@ -14,7 +14,7 @@ import org.tp.tcdex.chain.ElementCombatEvents;
 import org.tp.tcdex.damage.ModDamageSources;
 import java.util.HashSet;
 import java.util.Set;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -35,11 +35,11 @@ public final class ElementalEchoManager {
     private ElementalEchoManager() {
     }
 
-    public record ElementalEcho(BlockPos pos, ElementType element, int remainingTicks) {
+    public record ElementalEcho(BlockPos pos, Element element, int remainingTicks) {
     }
 
     /** 添加一个元素残响 */
-    public static void addEcho(Level level, BlockPos pos, ElementType element, int duration) {
+    public static void addEcho(Level level, BlockPos pos, Element element, int duration) {
         if (level.isClientSide || element == null) {
             return;
         }
@@ -66,10 +66,20 @@ public final class ElementalEchoManager {
                 // 用不可变替换（简化：直接改 list 不支持，重新 add 再 remove 旧元素）
                 it.remove();
                 list.add(updated);
-                if (level.getGameTime() % 10 == 0 && level instanceof ServerLevel serverLevel) {
-                    serverLevel.sendParticles(echo.element().getParticle(),
-                            echo.pos().getX() + 0.5, echo.pos().getY() + 0.5, echo.pos().getZ() + 0.5,
-                            2, 0.2, 0.2, 0.2, 0.01);
+                // 视觉增强：残响呈小立柱悬浮标识；临期（最后 20 tick）加速闪烁，
+                // 提示"可引爆窗口即将关闭"
+                if (level instanceof ServerLevel serverLevel) {
+                    boolean expiring = updated.remainingTicks() <= 20;
+                    if (level.getGameTime() % (expiring ? 5 : 10) == 0) {
+                        serverLevel.sendParticles(updated.element().getParticle(),
+                                updated.pos().getX() + 0.5, updated.pos().getY() + 0.9, updated.pos().getZ() + 0.5,
+                                expiring ? 4 : 2, 0.12, 0.35, 0.12, 0.005);
+                    }
+                    if (!expiring && level.getGameTime() % 40 == 0) {
+                        serverLevel.sendParticles(ParticleTypes.END_ROD,
+                                updated.pos().getX() + 0.5, updated.pos().getY() + 1.1, updated.pos().getZ() + 0.5,
+                                1, 0.05, 0.1, 0.05, 0.001);
+                    }
                 }
             }
         }
@@ -100,11 +110,11 @@ public final class ElementalEchoManager {
         }
         // 元素残响引爆计入玩家连携链
         if (attacker instanceof Player player) {
-            Set<ElementType> elements = new HashSet<>();
+            Set<Element> elements = new HashSet<>();
             for (ElementalEcho echo : detonated) {
                 elements.add(echo.element());
             }
-            for (ElementType element : elements) {
+            for (Element element : elements) {
                 ElementCombatEvents.report(player, element, ElementActionType.ECHO, null);
             }
         }

@@ -10,7 +10,7 @@ import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.ModItems;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.element.ElementManager;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 /**
  * 元素能量球：元素怪物死亡时掉落，玩家拾取后按充能效率获得元素能量。

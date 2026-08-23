@@ -10,7 +10,7 @@ import org.tp.tcdex.Tcdex;
  */
 public final class PacketHandler {
 
-    private static final String PROTOCOL_VERSION = "1";
+    private static final String PROTOCOL_VERSION = "4";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Tcdex.MODID, "main"),
@@ -51,5 +51,17 @@ public final class PacketHandler {
                 ChainStateSyncPacket::encode,
                 ChainStateSyncPacket::decode,
                 ChainStateSyncPacket::handle);
+        CHANNEL.registerMessage(7, MonsterCombatSyncPacket.class,
+                MonsterCombatSyncPacket::encode,
+                MonsterCombatSyncPacket::decode,
+                MonsterCombatSyncPacket::handle);
+        CHANNEL.registerMessage(8, ChainFeedbackPacket.class,
+                ChainFeedbackPacket::encode,
+                ChainFeedbackPacket::decode,
+                ChainFeedbackPacket::handle);
+        CHANNEL.registerMessage(9, WorldFloatingTextPacket.class,
+                WorldFloatingTextPacket::encode,
+                WorldFloatingTextPacket::decode,
+                WorldFloatingTextPacket::handle);
     }
 }

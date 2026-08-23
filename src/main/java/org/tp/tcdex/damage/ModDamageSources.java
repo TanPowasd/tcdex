@@ -7,7 +7,8 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.entity.LivingEntity;
 import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
+import org.tp.tcdex.element.Elements;
 
 /**
  * TCDEX 自定义伤害类型。
@@ -66,6 +67,9 @@ public final class ModDamageSources {
 
     /** 判断伤害源是否为 TCDEX 元素伤害 */
     public static boolean isElementDamage(net.minecraft.world.damagesource.DamageSource source) {
+        if (source instanceof ElementalDamageSource) {
+            return true;
+        }
         return source.is(SOLAR_DAMAGE_TYPE) || source.is(ARC_DAMAGE_TYPE) || source.is(VOID_DAMAGE_TYPE)
                 || source.is(STASIS_DAMAGE_TYPE) || source.is(STRAND_DAMAGE_TYPE)
                 || source.is(MOON_DAMAGE_TYPE)
@@ -82,37 +86,37 @@ public final class ModDamageSources {
     }
 
     /** 构造对应元素的伤害源（以攻击者为来源，死亡消息区分元素） */
-    public static DamageSource element(LivingEntity attacker, ElementType element) {
-        ResourceKey<DamageType> key = switch (element) {
-            case SOLAR -> SOLAR_DAMAGE_TYPE;
-            case ARC -> ARC_DAMAGE_TYPE;
-            case VOID -> VOID_DAMAGE_TYPE;
-            case STASIS -> STASIS_DAMAGE_TYPE;
-            case STRAND -> STRAND_DAMAGE_TYPE;
-            case MOON -> MOON_DAMAGE_TYPE;
-            case SINKSTAR -> SINKSTAR_DAMAGE_TYPE;
-            case MISTFLOW -> MISTFLOW_DAMAGE_TYPE;
-            case TIDE -> TIDE_DAMAGE_TYPE;
-            case PRISM -> PRISM_DAMAGE_TYPE;
-        };
-        return new DamageSource(
-                attacker.level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(key),
-                attacker);
+    public static DamageSource element(LivingEntity attacker, Element element) {
+        if (element == null) {
+            throw new IllegalArgumentException("element must not be null");
+        }
+        net.minecraft.core.Holder<DamageType> holder = ElementDamageTypeRegistry.holder(
+                attacker.level().registryAccess(), element);
+        return new ElementalDamageSource(holder, attacker, element);
     }
 
-    /** 从伤害源解析对应的 TCDEX 元素；非 TCDEX 元素伤害返回 null */
+    /**
+     * 从伤害源解析对应的 TCDEX 元素；非 TCDEX 元素伤害返回 null。
+     *
+     * <p>注意：动能伤害（{@link #KINETIC_DAMAGE_TYPE}）同样返回 <b>null</b>——
+     * 全代码库"null = 动能"的既有判定不被破坏；{@link Element#KINETIC}
+     * 仅为怪物护盾类型，不会作为伤害元素出现。</p>
+     */
     @javax.annotation.Nullable
-    public static ElementType getElement(DamageSource source) {
-        if (source.is(SOLAR_DAMAGE_TYPE)) return ElementType.SOLAR;
-        if (source.is(ARC_DAMAGE_TYPE)) return ElementType.ARC;
-        if (source.is(VOID_DAMAGE_TYPE)) return ElementType.VOID;
-        if (source.is(STASIS_DAMAGE_TYPE)) return ElementType.STASIS;
-        if (source.is(STRAND_DAMAGE_TYPE)) return ElementType.STRAND;
-        if (source.is(MOON_DAMAGE_TYPE)) return ElementType.MOON;
-        if (source.is(SINKSTAR_DAMAGE_TYPE)) return ElementType.SINKSTAR;
-        if (source.is(MISTFLOW_DAMAGE_TYPE)) return ElementType.MISTFLOW;
-        if (source.is(TIDE_DAMAGE_TYPE)) return ElementType.TIDE;
-        if (source.is(PRISM_DAMAGE_TYPE)) return ElementType.PRISM;
+    public static Element getElement(DamageSource source) {
+        if (source instanceof ElementalDamageSource elemental) {
+            return elemental.getElement();
+        }
+        if (source.is(SOLAR_DAMAGE_TYPE)) return Elements.SOLAR;
+        if (source.is(ARC_DAMAGE_TYPE)) return Elements.ARC;
+        if (source.is(VOID_DAMAGE_TYPE)) return Elements.VOID;
+        if (source.is(STASIS_DAMAGE_TYPE)) return Elements.STASIS;
+        if (source.is(STRAND_DAMAGE_TYPE)) return Elements.STRAND;
+        if (source.is(MOON_DAMAGE_TYPE)) return Elements.MOON;
+        if (source.is(SINKSTAR_DAMAGE_TYPE)) return Elements.SINKSTAR;
+        if (source.is(MISTFLOW_DAMAGE_TYPE)) return Elements.MISTFLOW;
+        if (source.is(TIDE_DAMAGE_TYPE)) return Elements.TIDE;
+        if (source.is(PRISM_DAMAGE_TYPE)) return Elements.PRISM;
         return null;
     }
 

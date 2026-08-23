@@ -7,7 +7,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.tp.tcdex.api.ITinkersBridge;
 import org.tp.tcdex.chain.ElementActionType;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.reaction.ElementReaction;
 import org.tp.tcdex.integration.tinkers.catalyst.CatalystManager;
 import org.tp.tcdex.integration.tinkers.modifier.elemental.ElementalModifier;
@@ -30,6 +30,7 @@ import slimeknights.tconstruct.library.tools.nbt.ToolStack;
 
 import javax.annotation.Nullable;
 import java.util.List;
+import org.tp.tcdex.element.Elements;
 
 /**
  * Tinkers 桥接实现：把 Core 需要的 Tinkers 能力封装到这里。
@@ -56,7 +57,7 @@ public class TinkersBridge implements ITinkersBridge {
 
     @Override
     @Nullable
-    public ElementType getWeaponElement(ItemStack stack) {
+    public Element getWeaponElement(ItemStack stack) {
         if (!isTinkersTool(stack)) {
             return null;
         }
@@ -66,7 +67,7 @@ public class TinkersBridge implements ITinkersBridge {
         }
         for (ModifierEntry entry : tool.getModifierList()) {
             if (entry.getModifier() instanceof PrismResonanceModifier) {
-                return ElementType.PRISM;
+                return Elements.PRISM;
             }
         }
         return ElementalModifier.parseElement(
@@ -75,7 +76,7 @@ public class TinkersBridge implements ITinkersBridge {
 
     @Override
     @Nullable
-    public ElementType getOrInitializeWeaponElement(ItemStack stack) {
+    public Element getOrInitializeWeaponElement(ItemStack stack) {
         if (!isTinkersTool(stack)) {
             return null;
         }
@@ -85,12 +86,12 @@ public class TinkersBridge implements ITinkersBridge {
         }
         for (ModifierEntry entry : tool.getModifierList()) {
             if (entry.getModifier() instanceof PrismResonanceModifier) {
-                return ElementType.PRISM;
+                return Elements.PRISM;
             }
         }
         for (ModifierEntry entry : tool.getModifierList()) {
             if (entry.getModifier() instanceof ElementalModifier elemental) {
-                ElementType element = elemental.getElement(tool);
+                Element element = elemental.getElement(tool);
                 tool.updateStack(stack);
                 return element;
             }
@@ -99,7 +100,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public void setWeaponElement(ItemStack stack, ElementType element) {
+    public void setWeaponElement(ItemStack stack, Element element) {
         if (!isInitializedTool(stack) || element == null) {
             return;
         }
@@ -339,7 +340,7 @@ public class TinkersBridge implements ITinkersBridge {
                 ResourceLocation.fromNamespaceAndPath("tcdex", "ap_combo"));
     }
     @Override
-    public float modifyElementalDamage(ItemStack stack, ElementType element, float amount) {
+    public float modifyElementalDamage(ItemStack stack, Element element, float amount) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return amount;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -350,7 +351,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public float modifyShieldEfficiency(ItemStack stack, ElementType shieldElement, float efficiency) {
+    public float modifyShieldEfficiency(ItemStack stack, Element shieldElement, float efficiency) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return efficiency;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -372,7 +373,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public float modifyKineticShieldEfficiency(ItemStack stack, ElementType shieldElement, float efficiency) {
+    public float modifyKineticShieldEfficiency(ItemStack stack, Element shieldElement, float efficiency) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return efficiency;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -383,7 +384,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public float modifyBreakExplosion(ItemStack stack, LivingEntity target, ElementType shieldElement, float damage) {
+    public float modifyBreakExplosion(ItemStack stack, LivingEntity target, Element shieldElement, float damage) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return damage;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -394,7 +395,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public void onShieldBreak(ItemStack stack, LivingEntity target, ElementType shieldElement, LivingEntity attacker) {
+    public void onShieldBreak(ItemStack stack, LivingEntity target, Element shieldElement, LivingEntity attacker) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -404,7 +405,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public float modifyKeywordMultiplier(ItemStack stack, ElementType keyword, float multiplier) {
+    public float modifyKeywordMultiplier(ItemStack stack, Element keyword, float multiplier) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return multiplier;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -415,7 +416,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public float modifyKeywordDamage(ItemStack stack, ElementType keyword, float damage) {
+    public float modifyKeywordDamage(ItemStack stack, Element keyword, float damage) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return damage;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -426,7 +427,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public float modifyKeywordRadius(ItemStack stack, ElementType keyword, float radius) {
+    public float modifyKeywordRadius(ItemStack stack, Element keyword, float radius) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return radius;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -515,7 +516,7 @@ public class TinkersBridge implements ITinkersBridge {
     // ===== 原命连携 Hook 桥接 =====
 
     @Override
-    public float modifyChainContribution(ItemStack stack, ElementType element, ElementActionType actionType, float contribution) {
+    public float modifyChainContribution(ItemStack stack, Element element, ElementActionType actionType, float contribution) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return contribution;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -586,7 +587,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public void onChainDetonate(ItemStack stack, LivingEntity player, List<ElementType> elements, @Nullable LivingEntity center) {
+    public void onChainDetonate(ItemStack stack, LivingEntity player, List<Element> elements, @Nullable LivingEntity center) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -595,7 +596,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public void onChainFinisher(ItemStack stack, LivingEntity player, LivingEntity target, List<ElementType> elements) {
+    public void onChainFinisher(ItemStack stack, LivingEntity player, LivingEntity target, List<Element> elements) {
         ToolStack tool = toolFrom(stack);
         if (tool == null) return;
         for (ModifierEntry entry : tool.getModifierList()) {
@@ -604,7 +605,7 @@ public class TinkersBridge implements ITinkersBridge {
     }
 
     @Override
-    public void applyFiveForcesHitState(ItemStack stack, Player player, LivingEntity target, ElementType element) {
+    public void applyFiveForcesHitState(ItemStack stack, Player player, LivingEntity target, Element element) {
         ToolStack tool = toolFrom(stack);
         if (tool != null) {
             FiveForcesModifier.applyHitState(tool, player, target, element);

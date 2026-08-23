@@ -1,12 +1,16 @@
 package org.tp.tcdex.reaction;
 
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraftforge.network.PacketDistributor;
 import org.tp.tcdex.api.ITinkersBridge;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.ElementTraceManager;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 import org.tp.tcdex.mastery.ElementalMasteryManager;
 import org.tp.tcdex.modifier.elemental.ElementStatus;
@@ -15,12 +19,15 @@ import org.tp.tcdex.chain.ElementActionType;
 import org.tp.tcdex.chain.ElementCombatEvents;
 import org.tp.tcdex.debug.TcdexDebug;
 import org.tp.tcdex.player.reaction.PlayerReactionModifiersCapability;
+import org.tp.tcdex.network.PacketHandler;
+import org.tp.tcdex.network.WorldFloatingTextPacket;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 元素反应核心引擎。
@@ -62,7 +69,7 @@ public final class ElementReactionEngine {
      * @param trigger 本次触发元素
      * @param source  攻击者/施法者，可为 null
      */
-    public static void tryTriggerReaction(LivingEntity target, ElementType trigger, @Nullable LivingEntity source) {
+    public static void tryTriggerReaction(LivingEntity target, Element trigger, @Nullable LivingEntity source) {
         Level level = target.level();
         if (!enabled || level.isClientSide || trigger == null) {
             return;
@@ -70,19 +77,19 @@ public final class ElementReactionEngine {
         IElementalEntity data = IElementalEntity.of(target);
         List<ReactionCandidate> candidates = new ArrayList<>();
 
-        if (trigger == ElementType.MISTFLOW) {
+        if (Elements.MISTFLOW.equals(trigger)) {
             // 岚流扩散：岚流触发任意已有元素附着，把该元素扩散给周围敌人。
             // 优先使用注册表中已有的扩散反应；没有显式定义时使用通用扩散反应。
-            for (Map.Entry<ElementType, ElementStatus> entry : data.getAllElementStates().entrySet()) {
-                ElementType aura = entry.getKey();
+            for (Map.Entry<Element, ElementStatus> entry : data.getAllElementStates().entrySet()) {
+                Element aura = entry.getKey();
                 ElementStatus status = entry.getValue();
-                if (aura == ElementType.MISTFLOW || status.aura <= 0) {
+                if (Elements.MISTFLOW.equals(aura) || status.aura <= 0) {
                     continue;
                 }
-                ElementReaction reaction = ElementReactionRegistry.find(aura, ElementType.MISTFLOW);
+                ElementReaction reaction = ElementReactionRegistry.find(aura, Elements.MISTFLOW);
                 if (reaction == null) {
                     reaction = new ElementReaction(
-                            aura, ElementType.MISTFLOW, null, ReactionType.DIFFUSION,
+                            aura, Elements.MISTFLOW, null, ReactionType.DIFFUSION,
                             DEFAULT_DIFFUSION_COST, DEFAULT_DIFFUSION_COOLDOWN, 0,
                             DEFAULT_DIFFUSION_RADIUS, 0.0f, 0.0f, null, 0, 0);
                 }
@@ -90,10 +97,10 @@ public final class ElementReactionEngine {
             }
         } else {
             // 普通反应：查找目标已有元素 aura + 本次触发元素 trigger
-            for (Map.Entry<ElementType, ElementStatus> entry : data.getAllElementStates().entrySet()) {
-                ElementType aura = entry.getKey();
+            for (Map.Entry<Element, ElementStatus> entry : data.getAllElementStates().entrySet()) {
+                Element aura = entry.getKey();
                 ElementStatus status = entry.getValue();
-                if (aura == trigger || status.aura <= 0) {
+                if (aura.equals(trigger) || status.aura <= 0) {
                     continue;
                 }
                 ElementReaction reaction = ElementReactionRegistry.find(aura, trigger);
@@ -120,7 +127,7 @@ public final class ElementReactionEngine {
         }
     }
 
-    private record ReactionCandidate(ElementType aura, ElementReaction reaction) {
+    private record ReactionCandidate(Element aura, ElementReaction reaction) {
     }
 
     /**
@@ -141,9 +148,9 @@ public final class ElementReactionEngine {
      * <p>所有入口最终都经过这里：调整数值 → 模块条件检查 → 玩家词条检查 →
      * 催化剂/附着消耗 → 模块效果 → 附加元素 → REACTION Hook 回调。</p>
      */
-    private static boolean executeReaction(LivingEntity target, ElementType aura, ElementType trigger,
+    private static boolean executeReaction(LivingEntity target, Element aura, Element trigger,
                                            ElementReaction reaction, @Nullable LivingEntity source) {
-        if (aura == null || trigger == null || aura == trigger || IN_REACTION.get()) {
+        if (aura == null || trigger == null || aura.equals(trigger) || IN_REACTION.get()) {
             return false;
         }
         IN_REACTION.set(true);
@@ -190,7 +197,7 @@ public final class ElementReactionEngine {
 
             // 三元反应：还需要目标身上有催化剂元素附着
             if (effective.getCatalystElement() != null) {
-                ElementType catalyst = effective.getCatalystElement();
+                Element catalyst = effective.getCatalystElement();
                 ElementStatus catalystStatus = data.getAllElementStates().get(catalyst);
                 if (catalystStatus == null || catalystStatus.aura <= 0) {
                     return false;
@@ -224,6 +231,13 @@ public final class ElementReactionEngine {
             // 元素反应计入连携链
             if (source instanceof Player player) {
                 ElementCombatEvents.report(player, effective.getTriggerElement(), ElementActionType.REACTION, target);
+            }
+
+            // 元素反应造成伤害时，在目标头顶弹出元素符号并留下元素痕迹
+            sendReactionSymbol(target, effective.getTriggerElement());
+            if (target.level() instanceof ServerLevel serverLevel) {
+                ElementTraceManager.spawn(serverLevel, target.blockPosition(), effective.getTriggerElement(),
+                        ElementTraceManager.DEFAULT_DURATION);
             }
 
             dispatchReactionTriggered(source, target, effective);
@@ -323,6 +337,25 @@ public final class ElementReactionEngine {
                 bridge.onReactionTriggered(stack, target, reaction, source, reaction.getIntensity());
             }
         }
+    }
+
+    /** 元素反应造成伤害时，在目标头顶弹出元素符号 */
+    private static void sendReactionSymbol(LivingEntity target, Element element) {
+        if (target.level().isClientSide || element == null) {
+            return;
+        }
+        String localized = Component.translatable("modifier.tcdex.elemental.element." + element.getId()).getString();
+        String glyph = localized != null && !localized.isEmpty() && !localized.contains(".")
+                ? localized.substring(0, 1)
+                : element.getId().substring(0, 1).toUpperCase(java.util.Locale.ROOT);
+        Component symbol = Component.literal(glyph)
+                .withStyle(style -> style.withColor(TextColor.fromRgb(element.getColor())));
+        PacketHandler.CHANNEL.send(PacketDistributor.NEAR.with(() ->
+                        new PacketDistributor.TargetPoint(
+                                target.getX(), target.getY() + 1.3, target.getZ(),
+                                64 * 64, target.level().dimension())),
+                new WorldFloatingTextPacket(target.level().dimension(),
+                        target.getX(), target.getY() + 1.3, target.getZ(), symbol));
     }
 
     /** 反应触发时向相关玩家输出调试信息 */

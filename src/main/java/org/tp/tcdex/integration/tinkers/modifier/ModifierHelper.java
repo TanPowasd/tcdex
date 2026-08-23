@@ -1,6 +1,6 @@
 package org.tp.tcdex.integration.tinkers.modifier;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.modifier.elemental.ElementalModifier;
 import slimeknights.tconstruct.library.modifiers.Modifier;
 import slimeknights.tconstruct.library.modifiers.ModifierEntry;
@@ -61,7 +61,7 @@ public final class ModifierHelper {
      * 固化写回工具持久数据后客户端同样可读（用于 tooltip 显示）。
      */
     @Nullable
-    public static ElementType getElementalChargeElement(IToolStackView tool) {
+    public static Element getElementalChargeElement(IToolStackView tool) {
         if (tool == null) {
             return null;
         }
@@ -69,7 +69,7 @@ public final class ModifierHelper {
     }
 
     /** 工具是否带元素充能词条且固化为指定元素（词条依赖判定，如"需要元素充能（电弧）"） */
-    public static boolean hasElementalCharge(IToolStackView tool, ElementType element) {
-        return hasElementalCharge(tool) && getElementalChargeElement(tool) == element;
+    public static boolean hasElementalCharge(IToolStackView tool, Element element) {
+        return hasElementalCharge(tool) && element != null && element.equals(getElementalChargeElement(tool));
     }
 }

@@ -1,7 +1,7 @@
 package org.tp.tcdex.integration.tinkers.modifier.hook;
 
 import net.minecraft.world.entity.LivingEntity;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import slimeknights.tconstruct.library.modifiers.ModifierEntry;
 import slimeknights.tconstruct.library.tools.nbt.IToolStackView;
 
@@ -23,7 +23,7 @@ public interface ShieldBreakHook {
      * @return 调整后的爆炸基础伤害
      */
     default float modifyBreakExplosion(IToolStackView tool, ModifierEntry modifier,
-                                       LivingEntity target, ElementType shieldElement, float damage) {
+                                       LivingEntity target, Element shieldElement, float damage) {
         return damage;
     }
 
@@ -33,14 +33,14 @@ public interface ShieldBreakHook {
      * @param attacker 破盾的攻击者（环境伤害时为 null）
      */
     default void onShieldBreak(IToolStackView tool, ModifierEntry modifier,
-                               LivingEntity target, ElementType shieldElement, @Nullable LivingEntity attacker) {
+                               LivingEntity target, Element shieldElement, @Nullable LivingEntity attacker) {
     }
 
     /** 合并器：逐个调用所有实现（AllMerger） */
     record AllMerger(Collection<ShieldBreakHook> modules) implements ShieldBreakHook {
         @Override
         public float modifyBreakExplosion(IToolStackView tool, ModifierEntry modifier,
-                                          LivingEntity target, ElementType shieldElement, float damage) {
+                                          LivingEntity target, Element shieldElement, float damage) {
             for (ShieldBreakHook module : modules) {
                 damage = module.modifyBreakExplosion(tool, modifier, target, shieldElement, damage);
             }
@@ -49,7 +49,7 @@ public interface ShieldBreakHook {
 
         @Override
         public void onShieldBreak(IToolStackView tool, ModifierEntry modifier,
-                                  LivingEntity target, ElementType shieldElement, @Nullable LivingEntity attacker) {
+                                  LivingEntity target, Element shieldElement, @Nullable LivingEntity attacker) {
             for (ShieldBreakHook module : modules) {
                 module.onShieldBreak(tool, modifier, target, shieldElement, attacker);
             }

@@ -10,11 +10,12 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.tp.tcdex.chain.ElementActionType;
 import org.tp.tcdex.chain.ElementCombatEvents;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.energy.ElementEnergyManager;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.reaction.ElementReactionEngine;
 import org.tp.tcdex.shield.ElementalShieldHelper;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 铁魔法法术元素化事件（由 IronSpellsIntegration 手动注册）。
@@ -38,7 +39,7 @@ public class IronSpellsEvents {
         }
         Entity direct = event.getSource().getDirectEntity();
         Entity sourceEntity = event.getSource().getEntity();
-        ElementType element = elementFromEntity(direct);
+        Element element = elementFromEntity(direct);
         if (element == null) {
             element = elementFromEntity(sourceEntity);
         }
@@ -74,7 +75,7 @@ public class IronSpellsEvents {
     }
 
     /** 根据铁魔法实体注册名解析元素；非铁魔法实体返回 null */
-    private static ElementType elementFromEntity(Entity entity) {
+    private static Element elementFromEntity(Entity entity) {
         if (entity == null) {
             return null;
         }
@@ -85,33 +86,33 @@ public class IronSpellsEvents {
         return matchSpellElement(key.getPath());
     }
 
-    private static ElementType matchSpellElement(String path) {
+    private static Element matchSpellElement(String path) {
         String p = path.toLowerCase();
         if (p.contains("fire") || p.contains("flame") || p.contains("burn") || p.contains("magma")
                 || p.contains("blaze") || p.contains("holy") || p.contains("light")) {
-            return ElementType.SOLAR;
+            return Elements.SOLAR;
         }
         if (p.contains("ice") || p.contains("frost") || p.contains("snow") || p.contains("cold")) {
-            return ElementType.STASIS;
+            return Elements.STASIS;
         }
         if (p.contains("lightning") || p.contains("electro") || p.contains("volt") || p.contains("thunder")) {
-            return ElementType.ARC;
+            return Elements.ARC;
         }
         if (p.contains("void") || p.contains("evocation") || p.contains("shadow") || p.contains("wither")
                 || p.contains("ender") || p.contains("blood") || p.contains("dark")) {
-            return ElementType.VOID;
+            return Elements.VOID;
         }
         if (p.contains("nature") || p.contains("poison") || p.contains("vine") || p.contains("thorn")
                 || p.contains("root") || p.contains("leaf")) {
-            return ElementType.STRAND;
+            return Elements.STRAND;
         }
         if (p.contains("wind") || p.contains("air") || p.contains("gust") || p.contains("storm")
                 || p.contains("cyclone")) {
-            return ElementType.MISTFLOW;
+            return Elements.MISTFLOW;
         }
         if (p.contains("gravity") || p.contains("star") || p.contains("black_hole") || p.contains("magnet")
                 || p.contains("telekin")) {
-            return ElementType.SINKSTAR;
+            return Elements.SINKSTAR;
         }
         return null;
     }

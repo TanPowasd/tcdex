@@ -10,6 +10,7 @@ import org.tp.tcdex.Tcdex;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.HashMap;
 
 /**
  * 生成匠魂词条配方（data/tcdex/recipes/tools/modifiers/**）。

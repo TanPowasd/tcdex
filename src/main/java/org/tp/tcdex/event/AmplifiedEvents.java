@@ -17,8 +17,9 @@ import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.effect.AmplifiedEffect;
 import org.tp.tcdex.effect.TcdexEffects;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 增幅效果联动（命运2 Amplified，独立 buff 非词条）：
@@ -41,7 +42,7 @@ public class AmplifiedEvents {
         if (!(event.getSource().getEntity() instanceof Player killer)) {
             return;
         }
-        if (IElementalEntity.of(event.getEntity()).getElementStacks(ElementType.ARC) > 0) {
+        if (IElementalEntity.of(event.getEntity()).getElementStacks(Elements.ARC) > 0) {
             killer.addEffect(new MobEffectInstance(TcdexEffects.AMPLIFIED.get(),
                     AmplifiedEffect.DURATION, 0, false, true));
         }
@@ -59,12 +60,12 @@ public class AmplifiedEvents {
             return;
         }
         // 电弧伤害源（TCDEX 类型，元素转化递归保护自动跳过，不会二次结算）
-        DamageSource source = ModDamageSources.element(player, ElementType.ARC);
+        DamageSource source = ModDamageSources.element(player, Elements.ARC);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class,
                 player.getBoundingBox().inflate(AmplifiedEffect.BURST_RADIUS),
                 e -> e != player && e.isAlive() && !(e instanceof Player))) {
             target.hurt(source, AmplifiedEffect.BURST_DAMAGE);
-            IElementalEntity.of(target).addElementState(ElementType.ARC, 1, 100); // Jolt 标记
+            IElementalEntity.of(target).addElementState(Elements.ARC, 1, 100); // Jolt 标记
         }
         // 演出：闪电音效 + 电弧粒子
         level.playSound(null, player.getX(), player.getY(), player.getZ(),

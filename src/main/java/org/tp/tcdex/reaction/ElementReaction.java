@@ -1,6 +1,6 @@
 package org.tp.tcdex.reaction;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
 
@@ -17,10 +17,10 @@ import javax.annotation.Nullable;
  */
 public class ElementReaction {
 
-    private final ElementType auraElement;
-    private final ElementType triggerElement;
+    private final Element auraElement;
+    private final Element triggerElement;
     @Nullable
-    private final ElementType catalystElement;
+    private final Element catalystElement;
     private final ReactionType type;
     private final float auraCost;
     private final int cooldownTicks;
@@ -31,33 +31,33 @@ public class ElementReaction {
 
     /** 反应触发后附加到目标身上的元素（可为 null） */
     @Nullable
-    private final ElementType applyElement;
+    private final Element applyElement;
     private final float applyStacks;
     private final int applyDuration;
     private final int priority;
 
-    public ElementReaction(ElementType auraElement, ElementType triggerElement, ReactionType type,
+    public ElementReaction(Element auraElement, Element triggerElement, ReactionType type,
                            float auraCost, int cooldownTicks, int duration, float radius, float intensity) {
         this(auraElement, triggerElement, null, type, auraCost, cooldownTicks, duration, radius, intensity, intensity, null, 0, 0);
     }
 
-    public ElementReaction(ElementType auraElement, ElementType triggerElement, ReactionType type,
+    public ElementReaction(Element auraElement, Element triggerElement, ReactionType type,
                            float auraCost, int cooldownTicks, int duration, float radius, float intensity, float damage) {
         this(auraElement, triggerElement, null, type, auraCost, cooldownTicks, duration, radius, intensity, damage, null, 0, 0);
     }
 
-    public ElementReaction(ElementType auraElement, ElementType triggerElement, @Nullable ElementType catalystElement,
+    public ElementReaction(Element auraElement, Element triggerElement, @Nullable Element catalystElement,
                            ReactionType type, float auraCost, int cooldownTicks, int duration, float radius,
                            float intensity, float damage,
-                           @Nullable ElementType applyElement, float applyStacks, int applyDuration) {
+                           @Nullable Element applyElement, float applyStacks, int applyDuration) {
         this(auraElement, triggerElement, catalystElement, type, auraCost, cooldownTicks, duration, radius,
                 intensity, damage, applyElement, applyStacks, applyDuration, 0);
     }
 
-    public ElementReaction(ElementType auraElement, ElementType triggerElement, @Nullable ElementType catalystElement,
+    public ElementReaction(Element auraElement, Element triggerElement, @Nullable Element catalystElement,
                            ReactionType type, float auraCost, int cooldownTicks, int duration, float radius,
                            float intensity, float damage,
-                           @Nullable ElementType applyElement, float applyStacks, int applyDuration, int priority) {
+                           @Nullable Element applyElement, float applyStacks, int applyDuration, int priority) {
         this.auraElement = auraElement;
         this.triggerElement = triggerElement;
         this.catalystElement = catalystElement;
@@ -74,20 +74,20 @@ public class ElementReaction {
         this.priority = priority;
     }
 
-    public static Builder builder(ElementType aura, ElementType trigger, ReactionType type) {
+    public static Builder builder(Element aura, Element trigger, ReactionType type) {
         return new Builder(aura, trigger, type);
     }
 
-    public ElementType getAuraElement() {
+    public Element getAuraElement() {
         return auraElement;
     }
 
-    public ElementType getTriggerElement() {
+    public Element getTriggerElement() {
         return triggerElement;
     }
 
     @Nullable
-    public ElementType getCatalystElement() {
+    public Element getCatalystElement() {
         return catalystElement;
     }
 
@@ -121,7 +121,7 @@ public class ElementReaction {
     }
 
     @Nullable
-    public ElementType getApplyElement() {
+    public Element getApplyElement() {
         return applyElement;
     }
 
@@ -139,9 +139,9 @@ public class ElementReaction {
     }
 
     public static final class Builder {
-        private final ElementType auraElement;
-        private final ElementType triggerElement;
-        private ElementType catalystElement;
+        private final Element auraElement;
+        private final Element triggerElement;
+        private Element catalystElement;
         private final ReactionType type;
         private float auraCost = 1.0f;
         private int cooldownTicks = 40;
@@ -149,18 +149,18 @@ public class ElementReaction {
         private float radius = 0.0f;
         private float intensity = 0.0f;
         private float damage = 0.0f;
-        private ElementType applyElement;
+        private Element applyElement;
         private float applyStacks = 0;
         private int applyDuration = 0;
         private int priority = 0;
 
-        private Builder(ElementType aura, ElementType trigger, ReactionType type) {
+        private Builder(Element aura, Element trigger, ReactionType type) {
             this.auraElement = aura;
             this.triggerElement = trigger;
             this.type = type;
         }
 
-        public Builder catalyst(ElementType catalystElement) {
+        public Builder catalyst(Element catalystElement) {
             this.catalystElement = catalystElement;
             return this;
         }
@@ -195,7 +195,7 @@ public class ElementReaction {
             return this;
         }
 
-        public Builder applyElement(ElementType applyElement, float stacks, int duration) {
+        public Builder applyElement(Element applyElement, float stacks, int duration) {
             this.applyElement = applyElement;
             this.applyStacks = stacks;
             this.applyDuration = duration;

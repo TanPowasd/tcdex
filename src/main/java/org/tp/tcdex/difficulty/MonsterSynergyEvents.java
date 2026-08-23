@@ -10,7 +10,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.element.ElementManager;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 
 /**
@@ -32,7 +32,7 @@ public class MonsterSynergyEvents {
         if (entity.tickCount % INTERVAL != 0) {
             return;
         }
-        ElementType element = IElementalEntity.of(entity).getAttackElement();
+        Element element = IElementalEntity.of(entity).getAttackElement();
         if (element == null) {
             return;
         }
@@ -44,13 +44,13 @@ public class MonsterSynergyEvents {
         }
     }
 
-    private static int countNearbySameElement(LivingEntity self, ElementType element) {
+    private static int countNearbySameElement(LivingEntity self, Element element) {
         Level level = self.level();
         int count = 0;
         for (LivingEntity other : level.getEntitiesOfClass(LivingEntity.class,
                 self.getBoundingBox().inflate(RADIUS),
                 e -> e != self && e.isAlive() && !(e instanceof Player) && ElementManager.isMonster(e))) {
-            if (IElementalEntity.of(other).getAttackElement() == element) {
+            if (element.equals(IElementalEntity.of(other).getAttackElement())) {
                 count++;
             }
         }

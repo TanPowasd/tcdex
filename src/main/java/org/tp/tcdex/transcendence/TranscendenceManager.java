@@ -4,7 +4,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.ElementCategory;
+import org.tp.tcdex.element.ElementRegistry;
+import org.tp.tcdex.element.Element;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 超越（Transcendence）管理器——命运2 Prismatic 子职业核心机制的玩家基础实现。
@@ -97,14 +100,24 @@ public final class TranscendenceManager {
      * @param prismGain     棱镜双槽各获取量
      * @param otherGain     动能双槽各获取量
      */
-    public static void gainEnergy(Player player, ElementType attackElement,
+    public static void gainEnergy(Player player, Element attackElement,
                                   float elementGain, float prismGain, float otherGain) {
-        if (attackElement == ElementType.PRISM) {
+        if (Elements.PRISM.equals(attackElement)) {
             addEnergy(player, LIGHT_KEY, prismGain);
             addEnergy(player, DARK_KEY, prismGain);
         } else if (attackElement != null) {
-            boolean light = attackElement == ElementType.SOLAR || attackElement == ElementType.ARC || attackElement == ElementType.VOID;
-            addEnergy(player, light ? LIGHT_KEY : DARK_KEY, elementGain);
+            // 重构：光/暗归属改读元素分类注册表（原先"非光即暗"，
+            // 导致罡流/水/落星等中性元素被误喂进暗槽）
+            ElementCategory category = ElementRegistry.getCategory(attackElement);
+            if (category == ElementCategory.LIGHT) {
+                addEnergy(player, LIGHT_KEY, elementGain);
+            } else if (category == ElementCategory.DARK) {
+                addEnergy(player, DARK_KEY, elementGain);
+            } else {
+                // NEUTRAL（罡流/水/落星）：调和定位——光暗双槽各半
+                addEnergy(player, LIGHT_KEY, elementGain * 0.5f);
+                addEnergy(player, DARK_KEY, elementGain * 0.5f);
+            }
         } else {
             // 动能 / 五项之力（每次随机元素，事件侧无法判定 → 视为光暗混合，少量双加）
             addEnergy(player, LIGHT_KEY, otherGain);

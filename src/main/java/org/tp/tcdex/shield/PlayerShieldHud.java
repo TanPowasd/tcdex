@@ -52,23 +52,32 @@ public class PlayerShieldHud {
 
         var window = event.getWindow();
         GuiGraphics graphics = event.getGuiGraphics();
-        int x = window.getGuiScaledWidth() / 2 - 91;
-        int y = window.getGuiScaledHeight() - 39 - 8; // 血条上方 8px
-
         float ratio = Math.max(0.0f, Math.min(1.0f, clientShield / clientMaxShield));
-        int barWidth = 90;
-        int barHeight = 3;
 
-        // 背景
-        graphics.fill(x, y, x + barWidth, y + barHeight, 0x66000000);
-        if (ratio <= 0) {
+        // 命运2 风格：护盾未满时才显示；盾满隐藏
+        if (ratio <= 0.0f || ratio >= 1.0f) {
             return;
         }
+
+        // 顶部居中显示（命运2 护盾条位置感）
+        int barWidth = 120;
+        int barHeight = 4;
+        int x = window.getGuiScaledWidth() / 2 - barWidth / 2 + Config.playerShieldHudXOffset;
+        int y = 18 + Config.playerShieldHudYOffset;
+
+        // 背景
+        graphics.fill(x - 1, y - 1, x + barWidth + 1, y + barHeight + 1, 0x88000000);
+        graphics.fill(x, y, x + barWidth, y + barHeight, 0x55000000);
+
         // 蓝色护盾条（命运2 护盾蓝）
         graphics.fill(x, y, x + (int) (barWidth * ratio), y + barHeight, 0xFF33A7FF);
+
+        // 顶部高光（盾条上沿）
+        graphics.fill(x, y, x + (int) (barWidth * ratio), y + 1, 0xAAFFFFFF);
+
         // 回复闪烁（白色覆盖，4 tick 交替）
         if (regenerating && (mc.gui.getGuiTicks() / 4) % 2 == 0) {
-            graphics.fill(x, y, x + (int) (barWidth * ratio), y + barHeight, 0xCCFFFFFF);
+            graphics.fill(x, y, x + (int) (barWidth * ratio), y + barHeight, 0xAAFFFFFF);
         }
         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
     }

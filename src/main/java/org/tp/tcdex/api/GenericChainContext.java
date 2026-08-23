@@ -3,7 +3,7 @@ package org.tp.tcdex.api;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
 import java.util.List;
@@ -14,13 +14,13 @@ import java.util.List;
 public final class GenericChainContext {
 
     private final Player player;
-    private final List<ElementType> elements;
+    private final List<Element> elements;
     private final ChainTriggerTime triggerTime;
     @Nullable
     private final LivingEntity target;
     private final Level level;
 
-    public GenericChainContext(Player player, List<ElementType> elements,
+    public GenericChainContext(Player player, List<Element> elements,
                                ChainTriggerTime triggerTime, @Nullable LivingEntity target) {
         this.player = player;
         this.elements = List.copyOf(elements);
@@ -33,7 +33,7 @@ public final class GenericChainContext {
         return player;
     }
 
-    public List<ElementType> getElements() {
+    public List<Element> getElements() {
         return elements;
     }
 

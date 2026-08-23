@@ -1,6 +1,6 @@
 package org.tp.tcdex.integration.tinkers.modifier.hook;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import slimeknights.tconstruct.library.modifiers.ModifierEntry;
 import slimeknights.tconstruct.library.tools.nbt.IToolStackView;
 
@@ -20,7 +20,7 @@ public interface ElementalStateApplyHook {
      * @return 调整后的层数（&lt;=0 则不施加该状态）
      */
     default float modifyStateStacks(IToolStackView tool, ModifierEntry modifier,
-                                    ElementType element, float stacks) {
+                                    Element element, float stacks) {
         return stacks;
     }
 
@@ -32,7 +32,7 @@ public interface ElementalStateApplyHook {
      * @return 调整后的时长（&lt;=0 则不施加该状态）
      */
     default int modifyStateDuration(IToolStackView tool, ModifierEntry modifier,
-                                    ElementType element, int duration) {
+                                    Element element, int duration) {
         return duration;
     }
 
@@ -40,7 +40,7 @@ public interface ElementalStateApplyHook {
     record AllMerger(Collection<ElementalStateApplyHook> modules) implements ElementalStateApplyHook {
         @Override
         public float modifyStateStacks(IToolStackView tool, ModifierEntry modifier,
-                                       ElementType element, float stacks) {
+                                       Element element, float stacks) {
             for (ElementalStateApplyHook module : modules) {
                 stacks = module.modifyStateStacks(tool, modifier, element, stacks);
             }
@@ -49,7 +49,7 @@ public interface ElementalStateApplyHook {
 
         @Override
         public int modifyStateDuration(IToolStackView tool, ModifierEntry modifier,
-                                       ElementType element, int duration) {
+                                       Element element, int duration) {
             for (ElementalStateApplyHook module : modules) {
                 duration = module.modifyStateDuration(tool, modifier, element, duration);
             }

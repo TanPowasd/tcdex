@@ -1,0 +1,18 @@
+{
+  "type": "solar",
+  "displayName": "自定义烈日",
+  "color": 16744192,
+  "particle": "flame",
+  "stacksPerHit": 20.0,
+  "stateDuration": 120,
+  "doTPerStack": 0.02,
+  "auraPerHit": 1.2,
+  "chargeable": true,
+  "shieldWeight": 1,
+  "counter": "arc",
+  "keywords": ["ignite", "burn"],
+  "environment": "fire",
+  "keyword": "void",
+  "break": "solar",
+  "burst": "solar"
+}

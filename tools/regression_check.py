@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""TCDEX 阶段4/5 静态回归检查脚本。
+
+覆盖：
+- ElementType 是否只剩兼容枚举本身
+- 网络包是否全部使用字符串元素 id
+- 动态元素伤害源（ElementalDamageSource）是否接入
+- JSON/API 新建动态元素路径是否完整
+- 编译是否通过
+"""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MAIN = ROOT / "src/main/java"
+FAILED = []
+
+
+def check(name: str, ok: bool, detail: str = ""):
+    status = "PASS" if ok else "FAIL"
+    print(f"[{status}] {name}" + (f" -- {detail}" if detail else ""))
+    if not ok:
+        FAILED.append(name)
+
+
+def grep(pattern: str, root: Path) -> list[str]:
+    return [str(p) for p in root.rglob("*.java") if re.search(pattern, p.read_text(encoding="utf-8", errors="ignore"))]
+
+
+def main():
+    print("=== TCDEX 回归检查 ===")
+
+    # 1. ElementType 只剩兼容枚举
+    refs = []
+    for p in MAIN.rglob("*.java"):
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        if "ElementType" in text and p.name != "ElementType.java":
+            refs.append(str(p.relative_to(ROOT)))
+    check("ElementType 仅保留在 ElementType.java", not refs, ", ".join(refs) if refs else "ok")
+
+    # 2. EnumMap 不应残留
+    enum_maps = [str(p.relative_to(ROOT)) for p in MAIN.rglob("*.java") if "EnumMap" in p.read_text(encoding="utf-8", errors="ignore")]
+    check("源码无 EnumMap 残留", not enum_maps, ", ".join(enum_maps) if enum_maps else "ok")
+
+    # 3. 网络包字符串元素 id
+    packets = [
+        "PlayerStateSyncPacket.java",
+        "MonsterAuraSyncPacket.java",
+        "MonsterShieldSyncPacket.java",
+        "MonsterCombatSyncPacket.java",
+        "ChainStateSyncPacket.java",
+    ]
+    net_dir = MAIN / "org/tp/tcdex/network"
+    for pname in packets:
+        text = (net_dir / pname).read_text(encoding="utf-8", errors="ignore")
+        has_string = ("writeUtf" in text and "readUtf" in text) or ("elementId" in text and "writeUtf" in text)
+        check(f"网络包 {pname} 使用字符串 id", has_string)
+
+    ordinal_element = []
+    for p in net_dir.rglob("*.java"):
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        # 只检查元素相关的 ordinal，避免误伤 MomentumPhase 等
+        if re.search(r"(element|aura|shield|chain).*ordinal|ordinal.*(element|aura|shield|chain)", text, re.IGNORECASE):
+            ordinal_element.append(p.name)
+    check("网络包无元素 ordinal 编码", not ordinal_element)
+
+    proto = (net_dir / "PacketHandler.java").read_text(encoding="utf-8", errors="ignore")
+    check("协议版本为 4", 'PROTOCOL_VERSION = "4"' in proto)
+
+    # 4. ElementalDamageSource 接入
+    eds = MAIN / "org/tp/tcdex/damage/ElementalDamageSource.java"
+    check("ElementalDamageSource 存在", eds.exists())
+    eds_text = eds.read_text(encoding="utf-8", errors="ignore") if eds.exists() else ""
+    check("ElementalDamageSource 携带 Element", "private final Element element" in eds_text)
+
+    mod = (MAIN / "org/tp/tcdex/damage/ModDamageSources.java").read_text(encoding="utf-8", errors="ignore")
+    check("ModDamageSources.element 创建 ElementalDamageSource", "new ElementalDamageSource(holder, attacker, element)" in mod)
+    check("ModDamageSources.getElement 支持 ElementalDamageSource", "source instanceof ElementalDamageSource" in mod)
+    check("ModDamageSources.isElementDamage 支持 ElementalDamageSource", "source instanceof ElementalDamageSource" in mod)
+
+    # 5. 动态元素创建路径
+    loader = (MAIN / "org/tp/tcdex/element/CustomElementJsonLoader.java").read_text(encoding="utf-8", errors="ignore")
+    check("JSON 可创建全新 Element", "new Element(typeId, category)" in loader and "ElementRegistry.register(type)" in loader)
+
+    api = (MAIN / "org/tp/tcdex/api/TcdexElementAPI.java").read_text(encoding="utf-8", errors="ignore")
+    check("API 提供 registerNewElement", "public static Element registerNewElement" in api)
+
+
+    # 5.5 CustomElement 完整战斗链
+    custom = (MAIN / "org/tp/tcdex/element/CustomElement.java").read_text(encoding="utf-8", errors="ignore")
+    check("CustomElement 含关键词/破绽/爆发/伤害类型",
+          all(x in custom for x in ["keywordHandler", "breakEffect", "burstEffect", "damageType"]))
+    check("registerCustomElement 注册完整链",
+          all(x in api for x in ["getKeywordHandler()", "getBreakEffect()", "getBurstEffect()", "getDamageType()"]))
+    # 6. 新元素权重池刷新
+    em = (MAIN / "org/tp/tcdex/element/ElementManager.java").read_text(encoding="utf-8", errors="ignore")
+    esm = (MAIN / "org/tp/tcdex/element/ElementShieldManager.java").read_text(encoding="utf-8", errors="ignore")
+    check("ElementManager 刷新动态池", "refreshDynamicElementPools" in em)
+    check("ElementShieldManager 刷新动态池", "refreshDynamicElementPools" in esm)
+    check("JSON 加载后刷新动态池", "ElementManager.refreshDynamicElementPools()" in loader and "ElementShieldManager.refreshDynamicElementPools()" in loader)
+
+    # 7. 编译
+    java_home = r"C:\Program Files\Java\jdk-17"
+    env = dict(__import__("os").environ)
+    env["JAVA_HOME"] = java_home
+    gradlew = ROOT / ("gradlew.bat" if __import__("os").name == "nt" else "gradlew")
+    proc = subprocess.run(
+        [str(gradlew), "compileJava", "--offline"],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=300
+    )
+    compile_ok = proc.returncode == 0
+    check("compileJava --offline 通过", compile_ok, "" if compile_ok else proc.stdout[-1000:] + proc.stderr[-1000:])
+
+    print()
+    if FAILED:
+        print(f"共 {len(FAILED)} 项失败: {', '.join(FAILED)}")
+        return 1
+    print("全部回归检查通过")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

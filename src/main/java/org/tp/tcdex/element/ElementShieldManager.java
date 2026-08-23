@@ -6,7 +6,6 @@ import net.minecraftforge.registries.ForgeRegistries;
 import org.tp.tcdex.api.IElementShieldProvider;
 
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -27,14 +26,26 @@ public final class ElementShieldManager {
     private static final float DEFAULT_REVERSE_EFFICIENCY = 0.25f;
     private static final float DEFAULT_NEUTRAL_EFFICIENCY = 1.0f;
 
+    /** 动能护盾：动能攻击匹配磨损效率 */
+    private static final float KINETIC_SHIELD_MATCH_EFFICIENCY = 3.0f;
+    /** 动能护盾：元素攻击磨损效率（元素对动能盾效果差） */
+    private static final float KINETIC_SHIELD_ELEMENT_EFFICIENCY = 0.5f;
+
     private static final Set<String> SHIELD_BLACKLIST = new HashSet<>();
 
-    private static final Map<ElementType, Integer> SHIELD_WEIGHTS = new EnumMap<>(ElementType.class);
+    /** 护盾生成权重（运行时表；兜底默认值来自注册表定义的 shieldWeight 字段） */
+    private static final Map<Element, Integer> SHIELD_WEIGHTS = new HashMap<>();
 
     static {
-        for (ElementType type : ElementType.values()) {
-            SHIELD_WEIGHTS.put(type, type == ElementType.PRISM || type == ElementType.TIDE || type == ElementType.MOON ? 0 : 1);
+        for (Element type : ElementRegistry.allElements()) {
+            SHIELD_WEIGHTS.put(type, defaultShieldWeight(type));
         }
+    }
+
+    /** 配置缺省该元素时的兜底权重：取元素定义中的默认值（棱镜定义默认 0 = Boss 专属） */
+    private static int defaultShieldWeight(Element type) {
+        ElementDefinition definition = ElementRegistry.get(type);
+        return definition == null ? 1 : definition.getShieldWeightDefault();
     }
 
     private static final List<IElementShieldProvider> SHIELD_PROVIDERS = new ArrayList<>();
@@ -43,7 +54,7 @@ public final class ElementShieldManager {
         registerShieldProvider(entity -> {
             ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
             if (key != null && ("minecraft:wither".equals(key.toString()) || "minecraft:ender_dragon".equals(key.toString()))) {
-                return ElementType.PRISM;
+                return Elements.PRISM;
             }
             return null;
         });
@@ -84,11 +95,11 @@ public final class ElementShieldManager {
         }
     }
 
-    public static float getShieldEfficiency(ElementType shield, ElementType attack) {
+    public static float getShieldEfficiency(Element shield, Element attack) {
         return getShieldEfficiency(shield, attack, true);
     }
 
-    public static float getShieldEfficiency(ElementType shield, ElementType attack, boolean allowCounter) {
+    public static float getShieldEfficiency(Element shield, Element attack, boolean allowCounter) {
         String shieldId = shield.getId();
         String attackId = attack != null ? attack.getId() : "kinetic";
         Map<String, Float> map = SHIELD_EFFICIENCY_TABLE.get(shieldId);
@@ -98,10 +109,15 @@ public final class ElementShieldManager {
                 return explicit;
             }
         }
+        // 动能护盾特殊规则：被动能攻击高效磨损（匹配 ×3），被元素攻击缓慢磨损（×0.5）；
+        // 棱镜攻击不经过本分支（调用方对棱镜固定匹配效率）
+        if (Elements.KINETIC.equals(shield)) {
+            return attack == null ? KINETIC_SHIELD_MATCH_EFFICIENCY : KINETIC_SHIELD_ELEMENT_EFFICIENCY;
+        }
         if (attack == null) {
             return DEFAULT_NEUTRAL_EFFICIENCY;
         }
-        if (attack == shield) {
+        if (shield.equals(attack)) {
             return DEFAULT_SAME_EFFICIENCY;
         }
         if (allowCounter && ElementManager.isCounterElement(shield, attack)) {
@@ -113,7 +129,7 @@ public final class ElementShieldManager {
         return DEFAULT_NEUTRAL_EFFICIENCY;
     }
 
-    public static void reloadShieldConfig(List<? extends String> blacklist, Map<ElementType, Integer> weights) {
+    public static void reloadShieldConfig(List<? extends String> blacklist, Map<Element, Integer> weights) {
         SHIELD_BLACKLIST.clear();
         if (blacklist != null) {
             SHIELD_BLACKLIST.addAll(blacklist);
@@ -122,8 +138,9 @@ public final class ElementShieldManager {
         if (weights != null && !weights.isEmpty()) {
             SHIELD_WEIGHTS.putAll(weights);
         }
-        for (ElementType type : ElementType.values()) {
-            SHIELD_WEIGHTS.putIfAbsent(type, type == ElementType.PRISM || type == ElementType.TIDE || type == ElementType.MOON ? 0 : 1);
+        // 兜底：未配置的元素取其定义中的默认护盾权重（护盾池不硬排除任何元素类型）
+        for (Element type : ElementRegistry.allElements()) {
+            SHIELD_WEIGHTS.putIfAbsent(type, defaultShieldWeight(type));
         }
     }
 
@@ -133,9 +150,9 @@ public final class ElementShieldManager {
         }
     }
 
-    public static ElementType getProviderShieldElement(LivingEntity entity) {
+    public static Element getProviderShieldElement(LivingEntity entity) {
         for (IElementShieldProvider provider : SHIELD_PROVIDERS) {
-            ElementType element = provider.getShieldElement(entity);
+            Element element = provider.getShieldElement(entity);
             if (element != null) {
                 return element;
             }
@@ -160,23 +177,30 @@ public final class ElementShieldManager {
         return key != null && SHIELD_BLACKLIST.contains(key.toString());
     }
 
-    public static void setShieldWeight(ElementType element, int weight) {
+    public static void setShieldWeight(Element element, int weight) {
         SHIELD_WEIGHTS.put(element, Math.max(0, weight));
     }
 
-    public static Map<ElementType, Integer> getShieldWeights() {
-        return new EnumMap<>(SHIELD_WEIGHTS);
+    public static Map<Element, Integer> getShieldWeights() {
+        return new HashMap<>(SHIELD_WEIGHTS);
     }
 
-    public static ElementType rollShieldElement(net.minecraft.util.RandomSource random) {
+    public static Element rollShieldElement(net.minecraft.util.RandomSource random) {
         return ElementWeightHelper.weightedRoll(random, SHIELD_WEIGHTS);
     }
 
-    public static ElementType rollShieldElement(net.minecraft.util.RandomSource random, ElementType boosted) {
+    /** 新动态元素注册后刷新护盾默认权重（JSON/API 新建元素调用） */
+    public static void refreshDynamicElementPools() {
+        for (Element type : ElementRegistry.allElements()) {
+            SHIELD_WEIGHTS.putIfAbsent(type, defaultShieldWeight(type));
+        }
+    }
+
+    public static Element rollShieldElement(net.minecraft.util.RandomSource random, Element boosted) {
         if (boosted == null) {
             return rollShieldElement(random);
         }
-        Map<ElementType, Integer> weights = new EnumMap<>(SHIELD_WEIGHTS);
+        Map<Element, Integer> weights = new HashMap<>(SHIELD_WEIGHTS);
         Integer weight = weights.get(boosted);
         if (weight != null && weight > 0) {
             weights.put(boosted, weight * 2);

@@ -26,13 +26,15 @@ import net.minecraftforge.client.event.RenderNameTagEvent;
 import org.tp.tcdex.ModItems;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.TcdexF;
+import org.tp.tcdex.affinity.IElementAffinity;
+import org.tp.tcdex.affinity.PlayerAffinityCapability;
 import org.tp.tcdex.chain.ChainEntry;
 import org.tp.tcdex.chain.ChainManager;
 import org.tp.tcdex.chain.IPlayerChainData;
 import org.tp.tcdex.chain.PlayerChainCapability;
 import org.tp.tcdex.debug.TcdexDebug;
 import org.tp.tcdex.element.ElementManager;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.modifier.elemental.ElementStatus;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
@@ -40,6 +42,8 @@ import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.tp.tcdex.element.Elements;
+import org.tp.tcdex.element.ElementRegistry;
 
 @Mod.EventBusSubscriber(modid = Tcdex.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class LightLevelEvents {
@@ -267,7 +271,7 @@ public class LightLevelEvents {
 
                                     IElementalEntity data = IElementalEntity.of(living);
                                     // 护盾信息
-                                    ElementType shield = data.getShieldElement();
+                                    Element shield = data.getShieldElement();
                                     float shieldAmount = data.getShieldAmount();
                                     if (shield != null && shieldAmount > 0) {
                                         player.sendSystemMessage(Component.literal(String.format(Locale.ROOT,
@@ -279,12 +283,12 @@ public class LightLevelEvents {
                                                 "[元素] %s | 无护盾", living.getDisplayName().getString())));
                                     }
                                     // 元素状态
-                                    Map<ElementType, ElementStatus> states = data.getAllElementStates();
+                                    Map<Element, ElementStatus> states = data.getAllElementStates();
                                     if (states.isEmpty()) {
                                         player.sendSystemMessage(Component.literal("  元素状态: 无"));
                                     } else {
                                         player.sendSystemMessage(Component.literal("  元素状态:"));
-                                        for (Map.Entry<ElementType, ElementStatus> entry : states.entrySet()) {
+                                        for (Map.Entry<Element, ElementStatus> entry : states.entrySet()) {
                                             player.sendSystemMessage(Component.literal(String.format(Locale.ROOT,
                                                     "    %s: 层数 %.0f | 剩余 %d tick",
                                                     entry.getKey().getId(), entry.getValue().stacks, entry.getValue().duration)));
@@ -296,8 +300,9 @@ public class LightLevelEvents {
                         .then(Commands.literal("setelement")
                                 .then(Commands.argument("element", StringArgumentType.word())
                                         .suggests((ctx, builder) -> {
-                                            for (ElementType type : ElementType.values()) {
-                                                if (type != ElementType.PRISM) { // 棱镜不可通过元素充能获得
+                                            // 仅建议可通过元素充能获得的元素（月/水/棱镜排除）
+                                            for (Element type : ElementRegistry.allElements()) {
+                                                if (ElementManager.canBeCharged(type)) {
                                                     builder.suggest(type.getId());
                                                 }
                                             }
@@ -306,13 +311,13 @@ public class LightLevelEvents {
                                         .executes(ctx -> {
                                             Player player = ctx.getSource().getPlayerOrException();
                                             String elementId = StringArgumentType.getString(ctx, "element");
-                                            ElementType element = ElementManager.parseElement(elementId);
+                                            Element element = ElementManager.parseElement(elementId);
                                             if (element == null) {
                                                 ctx.getSource().sendFailure(Component.translatable("command.tcdex.setelement.invalid", elementId));
                                                 return 0;
                                             }
-                                            if (element == ElementType.PRISM) {
-                                                ctx.getSource().sendFailure(Component.translatable("command.tcdex.setelement.prism_disabled"));
+                                            if (!ElementManager.canBeCharged(element)) {
+                                                ctx.getSource().sendFailure(Component.translatable("command.tcdex.setelement.excluded", elementId));
                                                 return 0;
                                             }
                                             ItemStack stack = player.getMainHandItem();
@@ -397,6 +402,107 @@ public class LightLevelEvents {
                                             ctx.getSource().sendSuccess(() -> Component.literal("[连携] 已清空"), true);
                                             return 1;
                                         })
+                                )
+                                .then(Commands.literal("age")
+                                        .then(Commands.argument("ticks", IntegerArgumentType.integer(0, 300))
+                                                .executes(ctx -> {
+                                                    // 调试：把主链所有条目的时间戳回拨，模拟链龄增长
+                                                    Player player = ctx.getSource().getPlayerOrException();
+                                                    IPlayerChainData data = PlayerChainCapability.get(player).orElse(null);
+                                                    if (data == null || data.getMainChain().isEmpty()) {
+                                                        ctx.getSource().sendFailure(Component.literal("[连携] 主链为空"));
+                                                        return 0;
+                                                    }
+                                                    long back = IntegerArgumentType.getInteger(ctx, "ticks");
+                                                    long now = player.level().getGameTime();
+                                                    for (ChainEntry entry : data.getMainChain()) {
+                                                        data.addElement(entry.element(), now - back, 0.0f);
+                                                    }
+                                                    var momentum = ChainManager.getMomentum(data, now);
+                                                    ctx.getSource().sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
+                                                            "[连携] 链龄快进 %d tick | 阶段: %s | 时机倍率: ×%.2f",
+                                                            back, momentum.phase(), momentum.multiplier())), true);
+                                                    return 1;
+                                                })
+                                        )
+                                )
+                                .then(Commands.literal("overflow")
+                                        .then(Commands.argument("value", IntegerArgumentType.integer(0, 30))
+                                                .executes(ctx -> {
+                                                    // 调试：直接设置群体溢出（30 = 满槽升格）
+                                                    Player player = ctx.getSource().getPlayerOrException();
+                                                    IPlayerChainData data = PlayerChainCapability.get(player).orElse(null);
+                                                    if (data == null) {
+                                                        ctx.getSource().sendFailure(Component.literal("[连携] 玩家连携数据不存在"));
+                                                        return 0;
+                                                    }
+                                                    int value = IntegerArgumentType.getInteger(ctx, "value");
+                                                    data.setGroupOverflow(value);
+                                                    ctx.getSource().sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
+                                                            "[连携] 群体溢出设为 %.1f%s", (float) value,
+                                                            value >= ChainManager.OVERFLOW_FULL_THRESHOLD ? "（满槽·升格就绪）" : "")), true);
+                                                    return 1;
+                                                })
+                                        )
+                                )
+                        )
+                        .then(Commands.literal("affinity")
+                                .then(Commands.literal("show")
+                                        .executes(ctx -> {
+                                            Player player = ctx.getSource().getPlayerOrException();
+                                            IElementAffinity affinity = PlayerAffinityCapability.get(player).orElse(null);
+                                            if (affinity == null) {
+                                                ctx.getSource().sendFailure(Component.literal("[亲和] 玩家亲和数据不存在"));
+                                                return 0;
+                                            }
+                                            player.sendSystemMessage(Component.literal(String.format(Locale.ROOT,
+                                                    "[亲和] 主: %s | 辅助: %s",
+                                                    affinity.getPrimary() != null ? affinity.getPrimary().getId() : "无",
+                                                    affinity.getSecondary().toString())));
+                                            return 1;
+                                        })
+                                )
+                                .then(Commands.literal("primary")
+                                        .then(Commands.argument("element", StringArgumentType.word())
+                                                .suggests((ctx, builder) -> {
+                                                    for (Element type : ElementRegistry.allElements()) {
+                                                        if (!Elements.KINETIC.equals(type)) {
+                                                            builder.suggest(type.getId());
+                                                        }
+                                                    }
+                                                    return builder.buildFuture();
+                                                })
+                                                .executes(ctx -> {
+                                                    Player player = ctx.getSource().getPlayerOrException();
+                                                    Element element = ElementManager.parseElement(StringArgumentType.getString(ctx, "element"));
+                                                    if (element == null || Elements.KINETIC.equals(element)) {
+                                                        ctx.getSource().sendFailure(Component.literal("[亲和] 元素无效"));
+                                                        return 0;
+                                                    }
+                                                    PlayerAffinityCapability.get(player).ifPresent(a -> a.setPrimary(element));
+                                                    ctx.getSource().sendSuccess(() -> Component.literal("[亲和] 主亲和已设为 " + element.getId()), true);
+                                                    return 1;
+                                                })
+                                        )
+                                )
+                                .then(Commands.literal("secondary")
+                                        .then(Commands.argument("element1", StringArgumentType.word())
+                                                .then(Commands.argument("element2", StringArgumentType.word())
+                                                        .executes(ctx -> {
+                                                            Player player = ctx.getSource().getPlayerOrException();
+                                                            Element e1 = ElementManager.parseElement(StringArgumentType.getString(ctx, "element1"));
+                                                            Element e2 = ElementManager.parseElement(StringArgumentType.getString(ctx, "element2"));
+                                                            if (e1 == null || e2 == null || Elements.KINETIC.equals(e1) || Elements.KINETIC.equals(e2)) {
+                                                                ctx.getSource().sendFailure(Component.literal("[亲和] 元素无效"));
+                                                                return 0;
+                                                            }
+                                                            List<Element> secondary = List.of(e1, e2);
+                                                            PlayerAffinityCapability.get(player).ifPresent(a -> a.setSecondary(secondary));
+                                                            ctx.getSource().sendSuccess(() -> Component.literal("[亲和] 辅助亲和已设置"), true);
+                                                            return 1;
+                                                        })
+                                                )
+                                        )
                                 )
                         )
         );

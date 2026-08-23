@@ -2,10 +2,12 @@ package org.tp.tcdex.element;
 
 import net.minecraft.core.particles.ParticleTypes;
 
+import javax.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -16,10 +18,14 @@ import java.util.Map;
  */
 public final class ElementRegistry {
 
-    private static final Map<ElementType, ElementDefinition> DEFINITIONS = new EnumMap<>(ElementType.class);
+    private static final Map<Element, ElementDefinition> DEFINITIONS = new HashMap<>();
+
+    /** 动态元素身份注册表（唯一身份源） */
+    private static final Map<String, Element> ELEMENTS = new HashMap<>();
 
     static {
         registerDefaultElements();
+        registerBuiltinElements();
     }
 
     private ElementRegistry() {
@@ -29,27 +35,44 @@ public final class ElementRegistry {
         if (definition == null || definition.getType() == null) {
             return;
         }
+        // 定义注册时同步注册其动态身份，保证 parseElement / getElement 能解析该元素
+        register(definition.getType());
         DEFINITIONS.put(definition.getType(), definition);
     }
 
-    public static ElementDefinition get(ElementType type) {
-        return type == null ? null : DEFINITIONS.get(type);
+    /** 主查询：按动态元素身份获取定义 */
+    public static ElementDefinition get(Element element) {
+        return element == null ? null : DEFINITIONS.get(element);
     }
 
     public static ElementDefinition getById(String id) {
         if (id == null) {
             return null;
         }
-        for (ElementDefinition definition : DEFINITIONS.values()) {
-            if (definition.getId().equals(id)) {
-                return definition;
-            }
-        }
-        return null;
+        return get(getElement(id));
     }
 
     public static Collection<ElementDefinition> all() {
         return Collections.unmodifiableCollection(new ArrayList<>(DEFINITIONS.values()));
+    }
+
+    // ===== 动态元素身份 =====
+
+    /** 注册一个动态元素身份 */
+    public static void register(Element element) {
+        if (element != null) {
+            ELEMENTS.put(element.getId(), element);
+        }
+    }
+
+    /** 按 id 获取动态元素身份；未注册返回 null */
+    public static Element getElement(String id) {
+        return id == null ? null : ELEMENTS.get(id);
+    }
+
+    /** 获取全部动态元素身份 */
+    public static Collection<Element> allElements() {
+        return java.util.Collections.unmodifiableCollection(new ArrayList<>(ELEMENTS.values()));
     }
 
     public static Collection<ElementDefinition> byCategory(ElementCategory category) {
@@ -62,14 +85,35 @@ public final class ElementRegistry {
         return Collections.unmodifiableList(result);
     }
 
-    public static boolean isCategory(ElementType type, ElementCategory category) {
-        ElementDefinition definition = get(type);
+    /** 获取元素分类；未注册返回 null */
+    @Nullable
+    public static ElementCategory getCategory(Element element) {
+        ElementDefinition definition = get(element);
+        return definition == null ? null : definition.getCategory();
+    }
+
+    public static boolean isCategory(Element element, ElementCategory category) {
+        ElementDefinition definition = get(element);
         return definition != null && definition.getCategory() == category;
+    }
+
+    private static void registerBuiltinElements() {
+        register(Elements.SOLAR);
+        register(Elements.ARC);
+        register(Elements.VOID);
+        register(Elements.STASIS);
+        register(Elements.STRAND);
+        register(Elements.MOON);
+        register(Elements.MISTFLOW);
+        register(Elements.TIDE);
+        register(Elements.SINKSTAR);
+        register(Elements.PRISM);
+        register(Elements.KINETIC);
     }
 
     private static void registerDefaultElements() {
         // 光能元素
-        register(ElementDefinition.builder(ElementType.SOLAR, "solar", ElementCategory.LIGHT)
+        register(ElementDefinition.builder(Elements.SOLAR, "solar", ElementCategory.LIGHT)
                 .displayName("烈日")
                 .color(0xFFFF9A3C)
                 .particle(ParticleTypes.FLAME)
@@ -78,8 +122,9 @@ public final class ElementRegistry {
                 .doTPerStack(0.01f)
                 .auraPerHit(1.0f)
                 .addKeyword("ignite")
+                .counter(Elements.ARC)
                 .build());
-        register(ElementDefinition.builder(ElementType.VOID, "void", ElementCategory.LIGHT)
+        register(ElementDefinition.builder(Elements.VOID, "void", ElementCategory.LIGHT)
                 .displayName("虚空")
                 .color(0xFF9B59B6)
                 .particle(ParticleTypes.SCULK_SOUL)
@@ -90,8 +135,9 @@ public final class ElementRegistry {
                 .addKeyword("volatile")
                 .addKeyword("weaken")
                 .addKeyword("devour")
+                .counter(Elements.STASIS)
                 .build());
-        register(ElementDefinition.builder(ElementType.ARC, "arc", ElementCategory.LIGHT)
+        register(ElementDefinition.builder(Elements.ARC, "arc", ElementCategory.LIGHT)
                 .displayName("电能")
                 .color(0xFF5CC8FF)
                 .particle(ParticleTypes.ELECTRIC_SPARK)
@@ -102,10 +148,11 @@ public final class ElementRegistry {
                 .addKeyword("jolt")
                 .addKeyword("blind")
                 .addKeyword("amplified")
+                .counter(Elements.VOID)
                 .build());
 
         // 暗影元素
-        register(ElementDefinition.builder(ElementType.STASIS, "stasis", ElementCategory.DARK)
+        register(ElementDefinition.builder(Elements.STASIS, "stasis", ElementCategory.DARK)
                 .displayName("冰影")
                 .color(0xFF7FD8E6)
                 .particle(ParticleTypes.SNOWFLAKE)
@@ -114,8 +161,9 @@ public final class ElementRegistry {
                 .doTPerStack(0f)
                 .auraPerHit(1.0f)
                 .addKeyword("shatter")
+                .counter(Elements.STRAND)
                 .build());
-        register(ElementDefinition.builder(ElementType.STRAND, "strand", ElementCategory.DARK)
+        register(ElementDefinition.builder(Elements.STRAND, "strand", ElementCategory.DARK)
                 .displayName("缚丝")
                 .color(0xFF8FDB6A)
                 .particle(ParticleTypes.ENCHANT)
@@ -126,9 +174,11 @@ public final class ElementRegistry {
                 .addKeyword("sever")
                 .addKeyword("suspend")
                 .addKeyword("woven_mail")
+                .counter(Elements.SINKSTAR)
                 .build());
-        register(ElementDefinition.builder(ElementType.MOON, "moon", ElementCategory.DARK)
+        register(ElementDefinition.builder(Elements.MOON, "moon", ElementCategory.DARK)
                 .displayName("月")
+                .chargeable(false)
                 .color(0xFFC0C0FF)
                 .particle(ParticleTypes.SCULK_SOUL)
                 .stacksPerHit(10f)
@@ -140,7 +190,7 @@ public final class ElementRegistry {
                 .build());
 
         // 中性元素
-        register(ElementDefinition.builder(ElementType.MISTFLOW, "mistflow", ElementCategory.NEUTRAL)
+        register(ElementDefinition.builder(Elements.MISTFLOW, "mistflow", ElementCategory.NEUTRAL)
                 .displayName("罡流")
                 .color(0xFFA8E6CF)
                 .particle(ParticleTypes.CLOUD)
@@ -149,9 +199,11 @@ public final class ElementRegistry {
                 .doTPerStack(0f)
                 .auraPerHit(1.0f)
                 .addKeyword("diffusion")
+                .counter(Elements.SOLAR)
                 .build());
-        register(ElementDefinition.builder(ElementType.TIDE, "tide", ElementCategory.NEUTRAL)
+        register(ElementDefinition.builder(Elements.TIDE, "tide", ElementCategory.NEUTRAL)
                 .displayName("水")
+                .chargeable(false)
                 .color(0xFF3B9EFF)
                 .particle(ParticleTypes.SPLASH)
                 .stacksPerHit(1f)
@@ -160,8 +212,9 @@ public final class ElementRegistry {
                 .auraPerHit(1.0f)
                 .addKeyword("wet")
                 .build());
-        register(ElementDefinition.builder(ElementType.SINKSTAR, "sinkstar", ElementCategory.NEUTRAL)
+        register(ElementDefinition.builder(Elements.SINKSTAR, "sinkstar", ElementCategory.NEUTRAL)
                 .displayName("落星")
+                .counter(Elements.MISTFLOW)
                 .color(0xFF5B7DB1)
                 .particle(ParticleTypes.END_ROD)
                 .stacksPerHit(1f)
@@ -173,8 +226,10 @@ public final class ElementRegistry {
                 .build());
 
         // 特殊元素
-        register(ElementDefinition.builder(ElementType.PRISM, "prism", ElementCategory.SPECIAL)
+        register(ElementDefinition.builder(Elements.PRISM, "prism", ElementCategory.SPECIAL)
                 .displayName("棱镜")
+                .chargeable(false)
+                .shieldWeight(0)
                 .color(0xFFA78BFA)
                 .particle(ParticleTypes.FIREWORK)
                 .stacksPerHit(1f)
@@ -183,6 +238,21 @@ public final class ElementRegistry {
                 .auraPerHit(1.0f)
                 .addKeyword("refract")
                 .reactionParticipant(true)
+                .build());
+
+        // 动能（护盾专属伪元素）：仅作为怪物护盾类型存在，不参与反应 / 充能 / 元素状态
+        register(ElementDefinition.builder(Elements.KINETIC, "kinetic", ElementCategory.SPECIAL)
+                .displayName("动能")
+                .chargeable(false)
+                .color(0xFFB8B8B8)
+                .particle(ParticleTypes.SMOKE)
+                .stacksPerHit(1f)
+                .stateDuration(100)
+                .doTPerStack(0f)
+                .auraPerHit(0f)
+                .addKeyword("kinetic_shield")
+                .reactionParticipant(false)
+                .pseudo(true)
                 .build());
     }
 }

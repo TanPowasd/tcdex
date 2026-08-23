@@ -11,7 +11,7 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.energy.ElementEnergyManager;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 
@@ -38,7 +38,7 @@ public class TranscendenceEvents {
         if (player == null) {
             return;
         }
-        ElementType element = heldAttackElement(player);
+        Element element = heldAttackElement(player);
         TranscendenceManager.gainEnergy(player, element,
                 TranscendenceManager.HIT_GAIN, TranscendenceManager.HIT_GAIN_PRISM, TranscendenceManager.HIT_GAIN_OTHER);
         ElementEnergyManager.onPlayerAttack(player, element);
@@ -53,7 +53,7 @@ public class TranscendenceEvents {
         if (player == null) {
             return;
         }
-        ElementType element = heldAttackElement(player);
+        Element element = heldAttackElement(player);
         TranscendenceManager.gainEnergy(player, element,
                 TranscendenceManager.KILL_GAIN, TranscendenceManager.KILL_GAIN_PRISM, TranscendenceManager.KILL_GAIN_OTHER);
         ElementEnergyManager.onPlayerKill(player, element);
@@ -71,11 +71,11 @@ public class TranscendenceEvents {
     }
 
     /** 玩家手持工具的当前攻击元素（主手优先；null = 动能/五项之力） */
-    private static ElementType heldAttackElement(Player player) {
+    private static Element heldAttackElement(Player player) {
         if (TinkersBridgeHolder.isAvailable()) {
             var bridge = TinkersBridgeHolder.get();
             for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-                ElementType element = bridge.getWeaponElement(stack);
+                Element element = bridge.getWeaponElement(stack);
                 if (element != null) {
                     return element;
                 }

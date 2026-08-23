@@ -28,8 +28,10 @@ import org.tp.tcdex.api.ITinkersBridge;
 import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.debug.TcdexDebug;
 import org.tp.tcdex.element.ElementEffectRegistry;
+import org.tp.tcdex.element.ElementKeywordContext;
+import org.tp.tcdex.element.ElementKeywordRegistry;
 import org.tp.tcdex.element.ElementManager;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.energy.ElementEnergyManager;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
@@ -37,10 +39,11 @@ import org.tp.tcdex.reaction.ElementReactionEngine;
 import org.tp.tcdex.shield.PrismShieldConfig;
 
 import javax.annotation.Nullable;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashMap;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 元素状态受击联动（命运2 关键词结算）。
@@ -91,20 +94,20 @@ public class ElementalStateEvents {
 
     /** 统计周围 radius 格内数量最多的元素怪物元素；没有则返回 null */
     @Nullable
-    private static ElementType getDominantNearbyElement(LivingEntity self, double radius) {
-        Map<ElementType, Integer> counts = new EnumMap<>(ElementType.class);
+    private static Element getDominantNearbyElement(LivingEntity self, double radius) {
+        Map<Element, Integer> counts = new HashMap<>();
         Level level = self.level();
         for (LivingEntity other : level.getEntitiesOfClass(LivingEntity.class,
                 self.getBoundingBox().inflate(radius),
                 e -> e != self && e.isAlive() && !(e instanceof Player) && ElementManager.isMonster(e))) {
-            ElementType element = IElementalEntity.of(other).getShieldElement();
-            if (element != null && element != ElementType.PRISM && element != ElementType.TIDE) {
+            Element element = IElementalEntity.of(other).getShieldElement();
+            if (element != null && !Elements.PRISM.equals(element) && !Elements.TIDE.equals(element)) {
                 counts.merge(element, 1, Integer::sum);
             }
         }
-        ElementType best = null;
+        Element best = null;
         int bestCount = 0;
-        for (Map.Entry<ElementType, Integer> entry : counts.entrySet()) {
+        for (Map.Entry<Element, Integer> entry : counts.entrySet()) {
             if (entry.getValue() > bestCount) {
                 best = entry.getKey();
                 bestCount = entry.getValue();
@@ -125,12 +128,12 @@ public class ElementalStateEvents {
         if (!(event.getEntity() instanceof LivingEntity living) || !ElementManager.isMonster(living)) {
             return;
         }
-        ElementType element = null;
+        Element element = null;
         if (!ElementManager.isShieldBlacklisted(living)) {
             element = ElementManager.getProviderShieldElement(living);
             if (element == null) {
                 // 周围 16 格内最多的元素怪物的元素，其生成权重翻倍
-                ElementType dominant = getDominantNearbyElement(living, 16.0);
+                Element dominant = getDominantNearbyElement(living, 16.0);
                 element = ElementManager.rollShieldElement(living.getRandom(), dominant);
             }
         }
@@ -171,82 +174,38 @@ public class ElementalStateEvents {
         // 缚丝 Sever：攻击者带缚丝标记 → 造成伤害 -40%（倍率可被词条调整；
         // 反向结算：攻击者是怪物时用被攻击玩家的武器增强防御）
         Entity sourceEntity = event.getSource().getEntity();
-        ElementType attackElement = ModDamageSources.getElement(event.getSource());
+        Element attackElement = ModDamageSources.getElement(event.getSource());
 
         // 月蚀净化：带月标记的目标受到光能攻击时触发额外暗影伤害并清除月标记
-        ElementEffectRegistry.get(ElementType.MOON).onHurt(
-                target, ElementType.MOON, attackElement, event.getAmount(),
+        ElementEffectRegistry.get(Elements.MOON).onHurt(
+                target, Elements.MOON, attackElement, event.getAmount(),
                 sourceEntity instanceof LivingEntity living ? living : null);
 
-        if (sourceEntity instanceof LivingEntity attacker) {
-            if (IElementalEntity.of(attacker).getElementStacks(ElementType.STRAND) > 0) {
-                float multiplier = dispatchMultiplier(findEventTool(sourceEntity, target), ElementType.STRAND, SEVER_DAMAGE_MULTIPLIER);
-                event.setAmount(event.getAmount() * multiplier);
-                debugChat(sourceEntity, String.format(Locale.ROOT,
-                        "[元素调试] Sever: %s 攻击带缚丝标记, 伤害 x%.2f",
-                        target.getDisplayName().getString(), multiplier));
-            }
-        }
+        // 阶段 2：Shatter / Weaken / Sever 已迁入 ElementKeywordRegistry
+        event.setAmount(ElementKeywordRegistry.get(Elements.STRAND)
+                .modifyHurt(keywordContext(sourceEntity, target, Elements.STRAND, event.getAmount())));
+        event.setAmount(ElementKeywordRegistry.get(Elements.STASIS)
+                .modifyHurt(keywordContext(sourceEntity, target, Elements.STASIS, event.getAmount())));
+        event.setAmount(ElementKeywordRegistry.get(Elements.VOID)
+                .modifyHurt(keywordContext(sourceEntity, target, Elements.VOID, event.getAmount())));
 
-        // 冰影 Shatter：冻结中（层数满 100）受击 +50%
-        if (targetData.getElementStacks(ElementType.STASIS) >= 100) {
-            float multiplier = dispatchMultiplier(findEventTool(sourceEntity, target), ElementType.STASIS, SHATTER_MULTIPLIER);
-            event.setAmount(event.getAmount() * multiplier);
-            debugChat(sourceEntity, String.format(Locale.ROOT,
-                    "[元素调试] Shatter: %s 冻结中受击, 伤害 x%.2f",
-                    target.getDisplayName().getString(), multiplier));
-        }
+        // 阶段 2：Volatile / Jolt / Refract 已迁入 ElementKeywordRegistry
+        event.setAmount(event.getAmount() + ElementKeywordRegistry.get(Elements.VOID)
+                .onHurtEffect(keywordContext(sourceEntity, target, Elements.VOID, event.getAmount())));
+        ElementKeywordRegistry.get(Elements.ARC)
+                .onHurtEffect(keywordContext(sourceEntity, target, Elements.ARC, event.getAmount()));
+        ElementKeywordRegistry.get(Elements.PRISM)
+                .onHurtEffect(keywordContext(sourceEntity, target, Elements.PRISM, event.getAmount()));
+    }
 
-        // 虚空 Weaken：带虚空标记的目标受到的伤害 +15%（标记被 Volatile 消耗前生效）
-        if (targetData.getElementStacks(ElementType.VOID) > 0) {
-            float multiplier = dispatchMultiplier(findEventTool(sourceEntity, target), ElementType.VOID, WEAKEN_MULTIPLIER);
-            event.setAmount(event.getAmount() * multiplier);
-            debugChat(sourceEntity, String.format(Locale.ROOT,
-                    "[元素调试] Weaken: %s 带虚空标记, 伤害 x%.2f",
-                    target.getDisplayName().getString(), multiplier));
-        }
-
-        // 虚空 Volatile：受击 → 爆炸（目标自身吃一半，周围吃全额）
-        if (targetData.getElementStacks(ElementType.VOID) > 0) {
-            targetData.clearElementState(ElementType.VOID);
-            ItemStack tool = findEventTool(sourceEntity, target);
-            float resistance = ElementManager.getResistance(target, ElementType.VOID);
-            float percent = dispatchDamage(tool, ElementType.VOID, VOLATILE_HEALTH_PERCENT);
-            float radius = dispatchRadius(tool, ElementType.VOID, VOLATILE_RADIUS);
-            float explosion = target.getMaxHealth() * percent * resistance;
-            event.setAmount(event.getAmount() + explosion * 0.5f);
-            explodeAround(target, explosion, radius);
-            debugChat(sourceEntity, String.format(Locale.ROOT,
-                    "[元素调试] Volatile: %s 护甲引爆! 爆炸 %.2f (本体 +%.2f)",
-                    target.getDisplayName().getString(), explosion, explosion * 0.5f));
-        }
-
-        // 电弧 Jolt：受击 → 连锁闪电
-        if (targetData.getElementStacks(ElementType.ARC) > 0) {
-            targetData.clearElementState(ElementType.ARC);
-            ItemStack tool = findEventTool(sourceEntity, target);
-            float damage = dispatchDamage(tool, ElementType.ARC, JOLT_DAMAGE);
-            float radius = dispatchRadius(tool, ElementType.ARC, JOLT_RADIUS);
-            joltChain(target, damage, radius);
-            debugChat(sourceEntity, String.format(Locale.ROOT,
-                    "[元素调试] Jolt: %s 连锁闪电! (%.1f 伤害, %.1f 格)",
-                    target.getDisplayName().getString(), damage, radius));
-        }
-
-        // 棱镜 Refract：受击 → 本击部分伤害折射溅射周围（不含玩家），清除标记
-        if (targetData.getElementStacks(ElementType.PRISM) > 0) {
-            targetData.clearElementState(ElementType.PRISM);
-            ItemStack tool = findEventTool(sourceEntity, target);
-            float ratio = dispatchDamage(tool, ElementType.PRISM, REFRACT_SPLASH_RATIO);
-            float radius = dispatchRadius(tool, ElementType.PRISM, REFRACT_RADIUS);
-            float splash = event.getAmount() * ratio;
-            if (splash > 0.5f) {
-                refractAround(target, splash, radius);
-            }
-            debugChat(sourceEntity, String.format(Locale.ROOT,
-                    "[元素调试] Refract: %s 棱镜折射! 溅射 %.2f",
-                    target.getDisplayName().getString(), splash));
-        }
+    private static ElementKeywordContext keywordContext(Entity sourceEntity, LivingEntity target,
+                                                          Element element, float amount) {
+        ItemStack tool = findEventTool(sourceEntity, target);
+        LivingEntity attacker = sourceEntity instanceof LivingEntity living ? living : null;
+        return new ElementKeywordContext(target, attacker, tool, element, amount,
+                base -> dispatchMultiplier(tool, element, base),
+                base -> dispatchDamage(tool, element, base),
+                base -> dispatchRadius(tool, element, base));
     }
 
     // ===== ELEMENTAL_KEYWORD hook 派发 =====
@@ -285,7 +244,7 @@ public class ElementalStateEvents {
     }
 
     /** 关键词倍率派发：工具上所有词条链式调整 */
-    private static float dispatchMultiplier(@Nullable ItemStack tool, ElementType keyword, float value) {
+    private static float dispatchMultiplier(@Nullable ItemStack tool, Element keyword, float value) {
         if (tool == null || !TinkersBridgeHolder.isAvailable()) {
             return value;
         }
@@ -293,7 +252,7 @@ public class ElementalStateEvents {
     }
 
     /** 关键词伤害派发：工具上所有词条链式调整 */
-    private static float dispatchDamage(@Nullable ItemStack tool, ElementType keyword, float value) {
+    private static float dispatchDamage(@Nullable ItemStack tool, Element keyword, float value) {
         if (tool == null || !TinkersBridgeHolder.isAvailable()) {
             return value;
         }
@@ -301,7 +260,7 @@ public class ElementalStateEvents {
     }
 
     /** 关键词半径派发：工具上所有词条链式调整 */
-    private static float dispatchRadius(@Nullable ItemStack tool, ElementType keyword, float value) {
+    private static float dispatchRadius(@Nullable ItemStack tool, Element keyword, float value) {
         if (tool == null || !TinkersBridgeHolder.isAvailable()) {
             return value;
         }
@@ -338,7 +297,7 @@ public class ElementalStateEvents {
         if (ElementManager.isShieldBlacklisted(attacker)) {
             return;
         }
-        ElementType element = IElementalEntity.of(attacker).getAttackElement();
+        Element element = IElementalEntity.of(attacker).getAttackElement();
         if (element == null) {
             return;
         }
@@ -392,7 +351,7 @@ public class ElementalStateEvents {
             return;
         }
         IElementalEntity targetData = IElementalEntity.of(target);
-        if (targetData.getShieldElement() != ElementType.PRISM) {
+        if (!Elements.PRISM.equals(targetData.getShieldElement())) {
             return;
         }
 

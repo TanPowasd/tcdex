@@ -1,5 +1,7 @@
 package org.tp.tcdex.chain;
 
+import net.minecraft.network.chat.Component;
+import net.minecraftforge.network.PacketDistributor;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
@@ -8,7 +10,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.tp.tcdex.damage.ModDamageSources;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
+import org.tp.tcdex.network.PacketHandler;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.reaction.ReactionType;
 
@@ -17,6 +20,9 @@ import java.util.List;
 
 /**
  * 连携二元组合专属效果执行器。
+ *
+ * <p>v2.2：组合名反馈下沉到<b>引爆位置的世界空间</b>（浮动文字，
+ * 借鉴原神的反馈位置学）；屏幕中央只保留档位名 / 终结名等宏观演出。</p>
  */
 public final class ChainComboEffects {
 
@@ -28,7 +34,7 @@ public final class ChainComboEffects {
      *
      * @param finisher 是否为终结技（终结技效果增强）
      */
-    public static void apply(Level level, Vec3 center, List<ElementType> elements,
+    public static void apply(Level level, Vec3 center, List<Element> elements,
                              @Nullable Player player, boolean finisher) {
         float multiplier = finisher ? 1.2f : 0.6f;
         int maxCombos = finisher ? 3 : 2;
@@ -38,6 +44,16 @@ public final class ChainComboEffects {
                 break;
             }
             applied++;
+            // v2.2：首个命中的组合 → 组合名浮动在引爆位置（世界空间，非屏幕中央）
+            if (applied == 1) {
+                int rgb = mixColor(effect.first(), effect.second());
+                Component comboName = Component.literal(effect.nameCn() + "!").withStyle(
+                        style -> style.withColor(net.minecraft.network.chat.TextColor.fromRgb(rgb)));
+                PacketHandler.CHANNEL.send(PacketDistributor.NEAR.with(() ->
+                                new PacketDistributor.TargetPoint(center.x, center.y, center.z,
+                                        64 * 64, level.dimension())),
+                        new org.tp.tcdex.network.WorldFloatingTextPacket(level.dimension(), center.x, center.y + 1.4, center.z, comboName));
+            }
             float radius = effect.radius() > 0 ? effect.radius() : 3.0f;
             AABB box = new AABB(center, center).inflate(radius);
             List<LivingEntity> targets = level.getEntitiesOfClass(LivingEntity.class, box,
@@ -119,7 +135,7 @@ public final class ChainComboEffects {
                 }
                 case DIFFUSION -> {
                     for (LivingEntity target : targets) {
-                        for (ElementType element : effect.elements()) {
+                        for (Element element : effect.elements()) {
                             IElementalEntity.of(target).addElementState(element, 1, 100);
                         }
                     }
@@ -132,5 +148,14 @@ public final class ChainComboEffects {
                 }
             }
         }
+    }
+
+    /** 两元素显示色的混合（世界空间浮动文字颜色用，纯 RGB） */
+    private static int mixColor(Element a, Element b) {
+        int ca = a.getColor(), cb = b.getColor();
+        int r = (((ca >> 16) & 0xFF) + ((cb >> 16) & 0xFF)) / 2;
+        int g = (((ca >> 8) & 0xFF) + ((cb >> 8) & 0xFF)) / 2;
+        int bl = ((ca & 0xFF) + (cb & 0xFF)) / 2;
+        return (r << 16) | (g << 8) | bl;
     }
 }

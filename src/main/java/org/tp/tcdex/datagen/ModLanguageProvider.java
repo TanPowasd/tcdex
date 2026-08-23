@@ -3,6 +3,7 @@ package org.tp.tcdex.datagen;
 import net.minecraft.data.PackOutput;
 import net.minecraftforge.common.data.LanguageProvider;
 import org.tp.tcdex.Tcdex;
+import org.tp.tcdex.element.Element;
 
 /**
  * 生成 assets/tcdex/lang/{en_us,zh_cn}.json。
@@ -56,6 +57,7 @@ public class ModLanguageProvider extends LanguageProvider {
         add("modifier.tcdex.elemental.description", "Grants a random element (Solar/Arc/Void/Stasis/Strand/Sinkstar/Mistflow) when applied, locked forever. Attacks convert to elemental damage and trigger keywords: Solar burns over time and ignites at max stacks; Stasis slows, freezes and shatters for bonus damage; Void explodes and weakens on hit, heals on kill; Arc chains lightning and blinds, buffs on kill; Strand weakens enemy damage, suspends at max stacks, grants armor on kill.");
         add("modifier.tcdex.elemental.element.solar", "Solar");
         add("modifier.tcdex.elemental.element.arc", "Arc");
+        add("modifier.tcdex.elemental.element.kinetic", "Kinetic");
         add("modifier.tcdex.elemental.element.void", "Void");
         add("modifier.tcdex.elemental.element.stasis", "Stasis");
         add("modifier.tcdex.elemental.element.strand", "Strand");
@@ -123,6 +125,8 @@ public class ModLanguageProvider extends LanguageProvider {
         add("modifier.tcdex.kinetic_siphon.flavor", "Every kill feeds the light");
         add("modifier.tcdex.kinetic_siphon.description", "Kinetic weapons (no elemental modifier) only. Kills with this weapon restore 2 player shield points. Exclusive with Elemental Charge and Prism Resonance.");
 
+        add("hud.tcdex.break", "BREAK!");
+        add("hud.tcdex.resist", "Anti-%1$s %2$s%%");
         add("hud.tcdex.eager_cooldown", "Eager Cooldown");
         add("hud.tcdex.transcendence", "Transcendence");
         add("hud.tcdex.transcendence.charge", "Light %d / Dark %d");
@@ -165,9 +169,9 @@ public class ModLanguageProvider extends LanguageProvider {
         add("command.tcdex.debug.reaction.enabled", "Reaction debug output enabled");
         add("command.tcdex.debug.reaction.disabled", "Reaction debug output disabled");
         add("command.tcdex.setelement.success", "Set main hand weapon Elemental Charge to %s");
-        add("command.tcdex.setelement.invalid", "Unknown element: %s (choices: solar/arc/void/stasis/strand/moon/sinkstar/mistflow/tide/prism)");
+        add("command.tcdex.setelement.invalid", "Unknown element: %s (choices: solar/arc/void/stasis/strand/sinkstar/mistflow)");
         add("command.tcdex.setelement.no_modifier", "Main hand weapon has no Elemental Charge modifier");
-        add("command.tcdex.setelement.prism_disabled", "Prism cannot be obtained via Elemental Charge (boss-exclusive)");
+        add("command.tcdex.setelement.excluded", "%s cannot be obtained via Elemental Charge (Moon/Water/Prism are exclusive sources)");
     }
 
     private void addZhCn() {
@@ -200,6 +204,7 @@ public class ModLanguageProvider extends LanguageProvider {
         add("modifier.tcdex.elemental.description", "打上后随机获得一种元素能力（烈日/电弧/虚空/冰影/缚丝/沉星/岚流），一旦确定无法改变。攻击转化为对应元素伤害，并触发元素关键词：烈日持续灼烧并在满层时引爆；冰影渐进减速、冻结后受击粉碎增伤；虚空受击爆炸增伤、击杀回血；电弧连锁闪电并致盲、击杀获得强化；缚丝削弱敌方伤害、满层悬挂、击杀获得织甲减伤；沉星与岚流参与 TCDEX 元素反应。");
         add("modifier.tcdex.elemental.element.solar", "烈日");
         add("modifier.tcdex.elemental.element.arc", "电能");
+        add("modifier.tcdex.elemental.element.kinetic", "动能");
         add("modifier.tcdex.elemental.element.void", "虚空");
         add("modifier.tcdex.elemental.element.stasis", "冰影");
         add("modifier.tcdex.elemental.element.strand", "缚丝");
@@ -267,6 +272,8 @@ public class ModLanguageProvider extends LanguageProvider {
         add("modifier.tcdex.kinetic_siphon.flavor", "每一次击杀都滋养着光");
         add("modifier.tcdex.kinetic_siphon.description", "仅动能武器（无元素词条）可用。本武器击杀生物时回复 2 点玩家护盾。与元素充能、棱镜共鸣互斥。");
 
+        add("hud.tcdex.break", "破绽!");
+        add("hud.tcdex.resist", "抗%1$s %2$s%%");
         add("hud.tcdex.eager_cooldown", "急切冷却");
         add("hud.tcdex.transcendence", "超越");
         add("hud.tcdex.transcendence.charge", "光 %d / 暗 %d");
@@ -309,8 +316,8 @@ public class ModLanguageProvider extends LanguageProvider {
         add("command.tcdex.debug.reaction.enabled", "元素反应调试输出已开启");
         add("command.tcdex.debug.reaction.disabled", "元素反应调试输出已关闭");
         add("command.tcdex.setelement.success", "已将主手武器的元素充能指定为 %s");
-        add("command.tcdex.setelement.invalid", "未知元素: %s（可选: solar/arc/void/stasis/strand/moon/sinkstar/mistflow/tide/prism）");
+        add("command.tcdex.setelement.invalid", "未知元素: %s（可选: solar/arc/void/stasis/strand/sinkstar/mistflow）");
         add("command.tcdex.setelement.no_modifier", "主手武器没有元素充能词条");
-        add("command.tcdex.setelement.prism_disabled", "棱镜无法通过元素充能获得（Boss 专属）");
+        add("command.tcdex.setelement.excluded", "%s 无法通过元素充能获得（月/水/棱镜为专属来源）");
     }
 }

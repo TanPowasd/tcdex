@@ -28,10 +28,10 @@ public class EnvironmentElementEvents {
             return;
         }
         if (entity.isInWaterRainOrBubble()) {
-            IElementalEntity.of(entity).addElementState(ElementType.TIDE, 1, 100);
+            IElementalEntity.of(entity).addElementState(Elements.TIDE, 1, 100);
         }
         if (entity.isOnFire()) {
-            IElementalEntity.of(entity).addElementState(ElementType.SOLAR, 25, 100);
+            IElementalEntity.of(entity).addElementState(Elements.SOLAR, 25, 100);
         }
     }
 }

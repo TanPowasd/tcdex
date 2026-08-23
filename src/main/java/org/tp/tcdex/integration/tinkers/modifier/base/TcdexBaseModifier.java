@@ -120,6 +120,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
+import org.tp.tcdex.element.Element;
 
 /**
  * TCDEX 全能词条基类（对标 sakuratinker 的 BaseModifier）。
@@ -716,12 +717,12 @@ public abstract class TcdexBaseModifier extends Modifier implements
     }
 
     @Override
-    public float modifyBreakExplosion(IToolStackView tool, ModifierEntry modifier, LivingEntity target, org.tp.tcdex.element.ElementType shieldElement, float damage) {
+    public float modifyBreakExplosion(IToolStackView tool, ModifierEntry modifier, LivingEntity target, org.tp.tcdex.element.Element shieldElement, float damage) {
         return modifierModifyBreakExplosion(tool, modifier, target, shieldElement, damage);
     }
 
     @Override
-    public void onShieldBreak(IToolStackView tool, ModifierEntry modifier, LivingEntity target, org.tp.tcdex.element.ElementType shieldElement, LivingEntity attacker) {
+    public void onShieldBreak(IToolStackView tool, ModifierEntry modifier, LivingEntity target, org.tp.tcdex.element.Element shieldElement, LivingEntity attacker) {
         modifierOnShieldBreak(tool, modifier, target, shieldElement, attacker);
     }
 
@@ -746,37 +747,37 @@ public abstract class TcdexBaseModifier extends Modifier implements
     }
 
     @Override
-    public float modifyStateStacks(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType element, float stacks) {
+    public float modifyStateStacks(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element element, float stacks) {
         return modifierModifyStateStacks(tool, modifier, element, stacks);
     }
 
     @Override
-    public int modifyStateDuration(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType element, int duration) {
+    public int modifyStateDuration(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element element, int duration) {
         return modifierModifyStateDuration(tool, modifier, element, duration);
     }
 
     @Override
-    public float modifyElementalDamage(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType element, float amount) {
+    public float modifyElementalDamage(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element element, float amount) {
         return modifierModifyElementalDamage(tool, modifier, element, amount);
     }
 
     @Override
-    public float modifyShieldEfficiency(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType shieldElement, float efficiency) {
+    public float modifyShieldEfficiency(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element shieldElement, float efficiency) {
         return modifierModifyShieldEfficiency(tool, modifier, shieldElement, efficiency);
     }
 
     @Override
-    public float modifyKeywordMultiplier(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType keyword, float multiplier) {
+    public float modifyKeywordMultiplier(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element keyword, float multiplier) {
         return modifierModifyKeywordMultiplier(tool, modifier, keyword, multiplier);
     }
 
     @Override
-    public float modifyKeywordDamage(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType keyword, float damage) {
+    public float modifyKeywordDamage(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element keyword, float damage) {
         return modifierModifyKeywordDamage(tool, modifier, keyword, damage);
     }
 
     @Override
-    public float modifyKeywordRadius(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType keyword, float radius) {
+    public float modifyKeywordRadius(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element keyword, float radius) {
         return modifierModifyKeywordRadius(tool, modifier, keyword, radius);
     }
 
@@ -786,7 +787,7 @@ public abstract class TcdexBaseModifier extends Modifier implements
     }
 
     @Override
-    public float modifyKineticShieldEfficiency(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType shieldElement, float efficiency) {
+    public float modifyKineticShieldEfficiency(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element shieldElement, float efficiency) {
         return modifierModifyKineticShieldEfficiency(tool, modifier, shieldElement, efficiency);
     }
 
@@ -830,7 +831,7 @@ public abstract class TcdexBaseModifier extends Modifier implements
 
     @Override
     public float modifyChainContribution(IToolStackView tool, ModifierEntry modifier,
-                                         org.tp.tcdex.element.ElementType element,
+                                         org.tp.tcdex.element.Element element,
                                          org.tp.tcdex.chain.ElementActionType actionType, float contribution) {
         return modifierModifyChainContribution(tool, modifier, element, actionType, contribution);
     }
@@ -867,7 +868,7 @@ public abstract class TcdexBaseModifier extends Modifier implements
 
     @Override
     public void onChainDetonate(IToolStackView tool, ModifierEntry modifier,
-                                LivingEntity player, java.util.List<org.tp.tcdex.element.ElementType> elements,
+                                LivingEntity player, java.util.List<org.tp.tcdex.element.Element> elements,
                                 @javax.annotation.Nullable LivingEntity center) {
         modifierOnChainDetonate(tool, modifier, player, elements, center);
     }
@@ -875,7 +876,7 @@ public abstract class TcdexBaseModifier extends Modifier implements
     @Override
     public void onChainFinisher(IToolStackView tool, ModifierEntry modifier,
                                 LivingEntity player, LivingEntity target,
-                                java.util.List<org.tp.tcdex.element.ElementType> elements) {
+                                java.util.List<org.tp.tcdex.element.Element> elements) {
         modifierOnChainFinisher(tool, modifier, player, target, elements);
     }
 
@@ -1226,11 +1227,11 @@ public abstract class TcdexBaseModifier extends Modifier implements
     protected void modifierOnKillLivingTarget(IToolStackView tool, net.minecraftforge.event.entity.living.LivingDeathEvent event, LivingEntity attacker, LivingEntity target, int level) {
     }
 
-    protected float modifierModifyBreakExplosion(IToolStackView tool, ModifierEntry modifier, LivingEntity target, org.tp.tcdex.element.ElementType shieldElement, float damage) {
+    protected float modifierModifyBreakExplosion(IToolStackView tool, ModifierEntry modifier, LivingEntity target, org.tp.tcdex.element.Element shieldElement, float damage) {
         return damage;
     }
 
-    protected void modifierOnShieldBreak(IToolStackView tool, ModifierEntry modifier, LivingEntity target, org.tp.tcdex.element.ElementType shieldElement, LivingEntity attacker) {
+    protected void modifierOnShieldBreak(IToolStackView tool, ModifierEntry modifier, LivingEntity target, org.tp.tcdex.element.Element shieldElement, LivingEntity attacker) {
     }
 
     protected float modifierModifyAbsorbed(IToolStackView tool, ModifierEntry modifier, Player player, float damageAmount, float absorbed) {
@@ -1248,31 +1249,31 @@ public abstract class TcdexBaseModifier extends Modifier implements
     protected void modifierOnShieldBreak(IToolStackView tool, ModifierEntry modifier, Player player, net.minecraft.world.damagesource.DamageSource source, float overflow) {
     }
 
-    protected float modifierModifyStateStacks(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType element, float stacks) {
+    protected float modifierModifyStateStacks(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element element, float stacks) {
         return stacks;
     }
 
-    protected int modifierModifyStateDuration(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType element, int duration) {
+    protected int modifierModifyStateDuration(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element element, int duration) {
         return duration;
     }
 
-    protected float modifierModifyKeywordMultiplier(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType keyword, float multiplier) {
+    protected float modifierModifyKeywordMultiplier(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element keyword, float multiplier) {
         return multiplier;
     }
 
-    protected float modifierModifyKeywordDamage(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType keyword, float damage) {
+    protected float modifierModifyKeywordDamage(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element keyword, float damage) {
         return damage;
     }
 
-    protected float modifierModifyKeywordRadius(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType keyword, float radius) {
+    protected float modifierModifyKeywordRadius(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element keyword, float radius) {
         return radius;
     }
 
-    protected float modifierModifyElementalDamage(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType element, float amount) {
+    protected float modifierModifyElementalDamage(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element element, float amount) {
         return amount;
     }
 
-    protected float modifierModifyShieldEfficiency(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType shieldElement, float efficiency) {
+    protected float modifierModifyShieldEfficiency(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element shieldElement, float efficiency) {
         return efficiency;
     }
 
@@ -1280,7 +1281,7 @@ public abstract class TcdexBaseModifier extends Modifier implements
         return amount;
     }
 
-    protected float modifierModifyKineticShieldEfficiency(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.ElementType shieldElement, float efficiency) {
+    protected float modifierModifyKineticShieldEfficiency(IToolStackView tool, ModifierEntry modifier, org.tp.tcdex.element.Element shieldElement, float efficiency) {
         return efficiency;
     }
 
@@ -1315,7 +1316,7 @@ public abstract class TcdexBaseModifier extends Modifier implements
     // ===== 原命连携可覆写方法 =====
 
     protected float modifierModifyChainContribution(IToolStackView tool, ModifierEntry modifier,
-                                                    org.tp.tcdex.element.ElementType element,
+                                                    org.tp.tcdex.element.Element element,
                                                     org.tp.tcdex.chain.ElementActionType actionType, float contribution) {
         return contribution;
     }
@@ -1345,12 +1346,12 @@ public abstract class TcdexBaseModifier extends Modifier implements
     }
 
     protected void modifierOnChainDetonate(IToolStackView tool, ModifierEntry modifier,
-                                           LivingEntity player, java.util.List<org.tp.tcdex.element.ElementType> elements,
+                                           LivingEntity player, java.util.List<org.tp.tcdex.element.Element> elements,
                                            @javax.annotation.Nullable LivingEntity center) {
     }
 
     protected void modifierOnChainFinisher(IToolStackView tool, ModifierEntry modifier,
                                            LivingEntity player, LivingEntity target,
-                                           java.util.List<org.tp.tcdex.element.ElementType> elements) {
+                                           java.util.List<org.tp.tcdex.element.Element> elements) {
     }
 }

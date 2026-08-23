@@ -9,7 +9,7 @@ import org.tp.tcdex.chain.ChainManager;
 import org.tp.tcdex.chain.ElementActionType;
 import org.tp.tcdex.chain.IPlayerChainData;
 import org.tp.tcdex.chain.PlayerChainCapability;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
 import java.util.List;
@@ -26,12 +26,12 @@ public final class TcdexChainAPI {
     }
 
     /** 上报一次元素行为（只更新主链） */
-    public static void reportElementAction(Player player, ElementType element, ElementActionType actionType) {
+    public static void reportElementAction(Player player, Element element, ElementActionType actionType) {
         ElementCombatEvents.report(player, element, actionType);
     }
 
     /** 上报一次元素行为，并更新当前目标准焦点链 */
-    public static void reportElementAction(Player player, ElementType element,
+    public static void reportElementAction(Player player, Element element,
                                            ElementActionType actionType, @Nullable LivingEntity target) {
         ElementCombatEvents.report(player, element, actionType, target);
     }
@@ -93,5 +93,44 @@ public final class TcdexChainAPI {
     /** 触发客户端按键对应的连携动作 */
     public static boolean handleAction(Player player, ChainActionType action) {
         return ChainManager.handleAction(player, action);
+    }
+
+    // ===== v2：风险回报模型查询（只新增，不改动既有签名） =====
+
+    /**
+     * 获取当前连携档位。
+     *
+     * @return 0=空链；1=连携引爆（1–3 元素）；2=元素风暴（4–5）；3=原命崩解（6+）
+     */
+    public static int getChainTier(Player player) {
+        return ChainManager.chainTier(getDistinctElementCount(player));
+    }
+
+    /**
+     * 获取当前时机倍率（风险回报核心）。
+     *
+     * <p>成长期 ×0.85 → 成熟期峰值 ×1.30 → 衰退期跌至 ×0.70；
+     * 引爆/终结伤害会乘以该值。</p>
+     */
+    public static float getMomentumMultiplier(Player player) {
+        IPlayerChainData data = PlayerChainCapability.get(player).orElse(null);
+        if (data == null || player.level().isClientSide) {
+            return 1.0f;
+        }
+        return ChainManager.getMomentum(data, player.level().getGameTime()).multiplier();
+    }
+
+    /**
+     * 群体溢出是否满槽（下一次引爆「升格」就绪）。
+     */
+    public static boolean isOverflowCharged(Player player) {
+        return getGroupOverflow(player) >= ChainManager.OVERFLOW_FULL_THRESHOLD;
+    }
+
+    /**
+     * 溢出条充能进度（0.0 – 1.0）。
+     */
+    public static float getOverflowCharge(Player player) {
+        return Math.min(1.0f, getGroupOverflow(player) / ChainManager.OVERFLOW_FULL_THRESHOLD);
     }
 }

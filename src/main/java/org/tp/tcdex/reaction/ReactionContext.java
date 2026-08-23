@@ -2,7 +2,7 @@ package org.tp.tcdex.reaction;
 
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
 
@@ -18,14 +18,14 @@ public class ReactionContext {
     private final LivingEntity target;
     @Nullable
     private final LivingEntity source;
-    private final ElementType aura;
-    private final ElementType trigger;
+    private final Element aura;
+    private final Element trigger;
     @Nullable
-    private final ElementType catalyst;
+    private final Element catalyst;
     private final ElementReaction reaction;
 
     public ReactionContext(Level level, LivingEntity target, @Nullable LivingEntity source,
-                           ElementType aura, ElementType trigger, @Nullable ElementType catalyst,
+                           Element aura, Element trigger, @Nullable Element catalyst,
                            ElementReaction reaction) {
         this.level = level;
         this.target = target;
@@ -49,16 +49,16 @@ public class ReactionContext {
         return source;
     }
 
-    public ElementType getAura() {
+    public Element getAura() {
         return aura;
     }
 
-    public ElementType getTrigger() {
+    public Element getTrigger() {
         return trigger;
     }
 
     @Nullable
-    public ElementType getCatalyst() {
+    public Element getCatalyst() {
         return catalyst;
     }
 

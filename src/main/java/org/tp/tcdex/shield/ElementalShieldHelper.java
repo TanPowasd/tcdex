@@ -4,11 +4,12 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
 import org.tp.tcdex.element.ElementManager;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.event.ElementalDamageEvents;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 
 import javax.annotation.Nullable;
+import org.tp.tcdex.element.Elements;
 
 /**
  * 外部伤害源（法术、龙息、其他 mod 攻击）参与元素护盾结算的辅助工具。
@@ -29,7 +30,7 @@ public final class ElementalShieldHelper {
      * @param amount        原始伤害值
      * @return 扣除护盾后仍应造成生命伤害的数值；0 = 被护盾完全吸收
      */
-    public static float damageShield(LivingEntity target, @Nullable ElementType attackElement, float amount) {
+    public static float damageShield(LivingEntity target, @Nullable Element attackElement, float amount) {
         if (target.level().isClientSide || amount <= 0) {
             return amount;
         }
@@ -38,12 +39,12 @@ public final class ElementalShieldHelper {
             return amount;
         }
 
-        ElementType shieldElement = data.getShieldElement();
+        Element shieldElement = data.getShieldElement();
         float efficiency;
         boolean permanent = false;
 
-        if (shieldElement == ElementType.PRISM) {
-            if (attackElement == ElementType.PRISM) {
+        if (Elements.PRISM.equals(shieldElement)) {
+            if (Elements.PRISM.equals(attackElement)) {
                 efficiency = PrismShieldConfig.getMatchEfficiency();
                 permanent = true;
             } else if (attackElement == null) {
@@ -53,13 +54,13 @@ public final class ElementalShieldHelper {
             }
             data.markShieldHit(target.level().getGameTime());
         } else {
-            efficiency = attackElement == ElementType.PRISM
+            efficiency = Elements.PRISM.equals(attackElement)
                     ? 2.0f
                     : ElementManager.getShieldEfficiency(shieldElement, attackElement);
         }
 
         float overflow;
-        if (shieldElement == ElementType.PRISM) {
+        if (Elements.PRISM.equals(shieldElement)) {
             overflow = data.consumeShield(amount * efficiency, permanent);
         } else {
             overflow = data.consumeShield(amount * efficiency);
@@ -71,7 +72,7 @@ public final class ElementalShieldHelper {
             // 元素使徒多层护盾：破碎后立即生成下一层
             if (data.getShieldLayers() > 0) {
                 data.setShieldLayers(data.getShieldLayers() - 1);
-                ElementType nextShield = ElementManager.rollShieldElement(target.getRandom());
+                Element nextShield = ElementManager.rollShieldElement(target.getRandom());
                 data.setShield(nextShield, target.getMaxHealth() * 0.5f);
             }
 

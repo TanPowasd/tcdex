@@ -1,6 +1,6 @@
 package org.tp.tcdex.modifier.elemental;
 
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 
 import java.util.Map;
 
@@ -9,25 +9,25 @@ import java.util.Map;
  */
 public interface ElementStateHolder {
 
-    float getElementStacks(ElementType type);
+    float getElementStacks(Element type);
 
-    int getElementDuration(ElementType type);
+    int getElementDuration(Element type);
 
-    void addElementState(ElementType type, float stacks, int duration);
+    void addElementState(Element type, float stacks, int duration);
 
-    void clearElementState(ElementType type);
+    void clearElementState(Element type);
 
-    Map<ElementType, ElementStatus> getAllElementStates();
+    Map<Element, ElementStatus> getAllElementStates();
 
-    float getAura(ElementType type);
+    float getAura(Element type);
 
-    void addAuraAmount(ElementType type, float amount);
+    void addAuraAmount(Element type, float amount);
 
-    void addAura(ElementType type, float amount, int duration);
+    void addAura(Element type, float amount, int duration);
 
-    float consumeAura(ElementType type, float amount);
+    float consumeAura(Element type, float amount);
 
-    long getLastReactionTime(ElementType type);
+    long getLastReactionTime(Element type);
 
-    void markReaction(ElementType type, long gameTime);
+    void markReaction(Element type, long gameTime);
 }

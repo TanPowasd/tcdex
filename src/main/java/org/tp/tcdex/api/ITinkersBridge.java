@@ -5,7 +5,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import org.tp.tcdex.chain.ElementActionType;
-import org.tp.tcdex.element.ElementType;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.reaction.ElementReaction;
 
 import javax.annotation.Nullable;
@@ -23,17 +23,17 @@ public interface ITinkersBridge {
     boolean isInitializedTool(ItemStack stack);
 
     @Nullable
-    ElementType getWeaponElement(ItemStack stack);
+    Element getWeaponElement(ItemStack stack);
 
     /** 获取武器元素；若元素充能尚未固化则立即随机固化并写回物品 NBT（用于伤害转化路径） */
     @Nullable
-    ElementType getOrInitializeWeaponElement(ItemStack stack);
+    Element getOrInitializeWeaponElement(ItemStack stack);
 
     int getCatalystLevel(ItemStack stack);
 
     void addCatalystProgress(ItemStack stack, int amount);
 
-    void setWeaponElement(ItemStack stack, ElementType element);
+    void setWeaponElement(ItemStack stack, Element element);
 
     float getToolLightLevel(ItemStack stack);
 
@@ -69,23 +69,23 @@ public interface ITinkersBridge {
 
     int getApCombo(ItemStack stack);
 
-    float modifyElementalDamage(ItemStack stack, ElementType element, float amount);
+    float modifyElementalDamage(ItemStack stack, Element element, float amount);
 
-    float modifyShieldEfficiency(ItemStack stack, ElementType shieldElement, float efficiency);
+    float modifyShieldEfficiency(ItemStack stack, Element shieldElement, float efficiency);
 
     float modifyKineticDamage(ItemStack stack, LivingEntity target, float amount);
 
-    float modifyKineticShieldEfficiency(ItemStack stack, ElementType shieldElement, float efficiency);
+    float modifyKineticShieldEfficiency(ItemStack stack, Element shieldElement, float efficiency);
 
-    float modifyBreakExplosion(ItemStack stack, LivingEntity target, ElementType shieldElement, float damage);
+    float modifyBreakExplosion(ItemStack stack, LivingEntity target, Element shieldElement, float damage);
 
-    void onShieldBreak(ItemStack stack, LivingEntity target, ElementType shieldElement, LivingEntity attacker);
+    void onShieldBreak(ItemStack stack, LivingEntity target, Element shieldElement, LivingEntity attacker);
 
-    float modifyKeywordMultiplier(ItemStack stack, ElementType keyword, float multiplier);
+    float modifyKeywordMultiplier(ItemStack stack, Element keyword, float multiplier);
 
-    float modifyKeywordDamage(ItemStack stack, ElementType keyword, float damage);
+    float modifyKeywordDamage(ItemStack stack, Element keyword, float damage);
 
-    float modifyKeywordRadius(ItemStack stack, ElementType keyword, float radius);
+    float modifyKeywordRadius(ItemStack stack, Element keyword, float radius);
 
     float modifyReactionAuraCost(ItemStack stack, ElementReaction reaction, float auraCost);
 
@@ -101,11 +101,11 @@ public interface ITinkersBridge {
 
     void onReactionTriggered(ItemStack stack, LivingEntity target, ElementReaction reaction, LivingEntity source, float intensity);
 
-    void applyFiveForcesHitState(ItemStack stack, Player player, LivingEntity target, ElementType element);
+    void applyFiveForcesHitState(ItemStack stack, Player player, LivingEntity target, Element element);
 
     // ===== 原命连携 Hook 桥接 =====
 
-    float modifyChainContribution(ItemStack stack, ElementType element, ElementActionType actionType, float contribution);
+    float modifyChainContribution(ItemStack stack, Element element, ElementActionType actionType, float contribution);
 
     float modifyDetonateDamage(ItemStack stack, float damage);
 
@@ -119,7 +119,7 @@ public interface ITinkersBridge {
 
     float modifyFinisherRadius(ItemStack stack, float radius);
 
-    void onChainDetonate(ItemStack stack, LivingEntity player, List<ElementType> elements, @Nullable LivingEntity center);
+    void onChainDetonate(ItemStack stack, LivingEntity player, List<Element> elements, @Nullable LivingEntity center);
 
-    void onChainFinisher(ItemStack stack, LivingEntity player, LivingEntity target, List<ElementType> elements);
+    void onChainFinisher(ItemStack stack, LivingEntity player, LivingEntity target, List<Element> elements);
 }
