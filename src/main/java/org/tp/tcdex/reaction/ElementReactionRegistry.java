@@ -30,7 +30,8 @@ public final class ElementReactionRegistry {
             return;
         }
         registerDirection(reaction);
-        if (reaction.getCatalystElement() == null && !reaction.getAuraElement().equals(reaction.getTriggerElement())) {
+        if (reaction.getCatalystElement() == null && !reaction.isOneWay()
+                && !reaction.getAuraElement().equals(reaction.getTriggerElement())) {
             registerDirection(new ElementReaction(
                     reaction.getTriggerElement(), reaction.getAuraElement(), null,
                     reaction.getType(), reaction.getAuraCost(), reaction.getCooldownTicks(),
@@ -70,7 +71,8 @@ public final class ElementReactionRegistry {
             return null;
         }
         removeDirection(aura, trigger);
-        if (removed.getCatalystElement() == null && !removed.getAuraElement().equals(removed.getTriggerElement())) {
+        if (removed.getCatalystElement() == null && !removed.isOneWay()
+                && !removed.getAuraElement().equals(removed.getTriggerElement())) {
             removeDirection(trigger, aura);
         }
         return removed;
@@ -452,6 +454,31 @@ public final class ElementReactionRegistry {
                 .intensity(3)
                 .cooldown(60)
                 .priority(90)
+                .build());
+
+        // ===== 单向补充：新反应类型 / 增强触发规则 =====
+
+        // 电弧 → 月：雷月汲取（仅当前方向，不覆盖月-电弧三元反应）
+        register(ElementReaction.builder(Elements.ARC, Elements.MOON, ReactionType.LEECH)
+                .damage(8f)
+                .intensity(1.5f)
+                .cooldown(45)
+                .priority(55)
+                .minAura(0.5f)
+                .consumeTrigger(true)
+                .oneWay(true)
+                .build());
+
+        // 虚空 → 月：月蚀诅咒（仅当前方向，要求玩家来源，最低附着 0.5）
+        register(ElementReaction.builder(Elements.VOID, Elements.MOON, ReactionType.CURSE)
+                .duration(120)
+                .intensity(2)
+                .radius(2f)
+                .cooldown(50)
+                .priority(60)
+                .minAura(0.5f)
+                .requirePlayerSource(true)
+                .oneWay(true)
                 .build());
     }
 }

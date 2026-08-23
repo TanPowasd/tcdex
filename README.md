@@ -128,7 +128,7 @@ TCDEX 使用原神式“附着量 / 消耗 / 冷却”模型：
 1. 元素攻击会给目标叠加元素附着量。
 2. 当目标已有元素 A，再次受到元素 B 攻击时，尝试查找 A+B 反应。
 3. 如果满足附着量、冷却、催化剂等条件，则消耗附着并触发反应。
-4. 反应由 `ElementReactionModule` 执行，支持伤害、控制、增幅、护盾、扩散五类。
+4. 反应由 `ElementReactionModule` 执行，支持伤害、控制、增幅、护盾、扩散、诅咒、汲取、增益八类。
 
 ### 反应类型
 
@@ -139,6 +139,9 @@ TCDEX 使用原神式“附着量 / 消耗 / 冷却”模型：
 | `AMPLIFY` | 给攻击者提供伤害增益 |
 | `SHIELD` | 给攻击者/目标提供临时吸收盾 |
 | `DIFFUSION` | 把元素扩散到周围敌人 |
+| `CURSE` | 给目标施加虚弱/缓慢/中毒等负面状态 |
+| `LEECH` | 对目标造成伤害并治疗/强化来源 |
+| `BUFF` | 给来源或友方施加正面状态 |
 
 ### 默认反应覆盖
 
@@ -155,6 +158,21 @@ TCDEX 使用原神式“附着量 / 消耗 / 冷却”模型：
 - 同一目标身上有多种可反应元素时，引擎按优先级从高到低选择。
 - 优先级相同时，选择附着量更高的元素。
 - 三元反应和棱镜强化反应默认拥有较高优先级。
+
+### 增强触发规则
+
+`ElementReaction.Builder` 新增以下触发控制：
+
+```java
+ElementReaction.builder(aura, trigger, ReactionType.CURSE)
+        .minAura(0.5f)          // 目标附着量达到该值才触发
+        .consumeTrigger(true)   // 触发时同时消耗触发元素的附着
+        .requirePlayerSource(true) // 仅玩家来源可触发
+        .oneWay(true)           // 只注册当前方向，不自动注册反向
+        .build();
+```
+
+- `oneWay` 适合在已有反应表占满时补充单向反应，避免覆盖现有双向/三元反应。
 
 ### 反应数值调整
 
@@ -450,6 +468,7 @@ TcdexReactionAPI.registerReaction(
                 .radius(2f)
                 .cooldown(40)
                 .priority(50)
+                .oneWay(false)
                 .build());
 
 // 查询 / 注销

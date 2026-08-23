@@ -165,6 +165,15 @@ public final class ElementReactionEngine {
             }
 
             ElementReaction effective = adjustReaction(source, reaction);
+
+            // 增强触发条件：最小附着量 / 来源限制
+            if (status.aura < effective.getMinAura()) {
+                return false;
+            }
+            if (effective.isRequirePlayerSource() && !(source instanceof Player)) {
+                return false;
+            }
+
             ReactionContext context = new ReactionContext(level, target, source, aura, trigger,
                     effective.getCatalystElement(), effective);
             ElementReactionModule module = ReactionModuleRegistry.getOrCreate(effective);
@@ -217,6 +226,14 @@ public final class ElementReactionEngine {
             data.markReaction(aura, now);
             data.markReaction(trigger, now);
 
+            // 部分反应要求同时消耗触发元素附着（如双向对消）
+            if (effective.isConsumeTrigger()) {
+                float triggerConsumed = data.consumeAura(trigger, Math.max(0.1f, effective.getAuraCost() * 0.5f));
+                if (triggerConsumed > 0) {
+                    data.markReaction(trigger, now);
+                }
+            }
+
             // 执行模块效果（使用调整后的 effective reaction）
             if (module != null) {
                 module.onTrigger(context);
@@ -267,7 +284,9 @@ public final class ElementReactionEngine {
                 intensity,
                 Math.max(0.0f, damage),
                 reaction.getApplyElement(), reaction.getApplyStacks(), reaction.getApplyDuration(),
-                reaction.getPriority());
+                reaction.getPriority(),
+                reaction.getMinAura(), reaction.isConsumeTrigger(), reaction.isRequirePlayerSource(),
+                reaction.isOneWay());
     }
 
     /** 通过攻击者手持匠魂工具上的 REACTION hook 调整反应参数 */
@@ -320,7 +339,9 @@ public final class ElementReactionEngine {
                 intensity,
                 Math.max(0.0f, damage),
                 reaction.getApplyElement(), reaction.getApplyStacks(), reaction.getApplyDuration(),
-                reaction.getPriority());
+                reaction.getPriority(),
+                reaction.getMinAura(), reaction.isConsumeTrigger(), reaction.isRequirePlayerSource(),
+                reaction.isOneWay());
     }
 
     /** 反应触发后回调所有攻击者工具上的 REACTION hook */

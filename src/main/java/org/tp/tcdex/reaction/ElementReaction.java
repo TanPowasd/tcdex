@@ -36,6 +36,15 @@ public class ElementReaction {
     private final int applyDuration;
     private final int priority;
 
+    /** 触发所需的最小附着量（0 = 不额外限制） */
+    private final float minAura;
+    /** 触发时是否同时消耗本次触发元素附着 */
+    private final boolean consumeTrigger;
+    /** 是否要求来源必须是玩家 */
+    private final boolean requirePlayerSource;
+    /** 是否只注册当前方向（不自动注册反向） */
+    private final boolean oneWay;
+
     public ElementReaction(Element auraElement, Element triggerElement, ReactionType type,
                            float auraCost, int cooldownTicks, int duration, float radius, float intensity) {
         this(auraElement, triggerElement, null, type, auraCost, cooldownTicks, duration, radius, intensity, intensity, null, 0, 0);
@@ -58,6 +67,18 @@ public class ElementReaction {
                            ReactionType type, float auraCost, int cooldownTicks, int duration, float radius,
                            float intensity, float damage,
                            @Nullable Element applyElement, float applyStacks, int applyDuration, int priority) {
+        this(auraElement, triggerElement, catalystElement, type,
+                auraCost, cooldownTicks, duration, radius, intensity, damage,
+                applyElement, applyStacks, applyDuration, priority,
+                0.0f, false, false);
+    }
+
+    /** 带完整触发规则的构造器 */
+    public ElementReaction(Element auraElement, Element triggerElement, @Nullable Element catalystElement,
+                           ReactionType type, float auraCost, int cooldownTicks, int duration, float radius,
+                           float intensity, float damage,
+                           @Nullable Element applyElement, float applyStacks, int applyDuration,
+                           int priority, float minAura, boolean consumeTrigger, boolean requirePlayerSource) {
         this.auraElement = auraElement;
         this.triggerElement = triggerElement;
         this.catalystElement = catalystElement;
@@ -72,6 +93,37 @@ public class ElementReaction {
         this.applyStacks = applyStacks;
         this.applyDuration = applyDuration;
         this.priority = priority;
+        this.minAura = Math.max(0.0f, minAura);
+        this.consumeTrigger = consumeTrigger;
+        this.requirePlayerSource = requirePlayerSource;
+        this.oneWay = false;
+    }
+
+    /** 带完整触发规则与单向标记的构造器 */
+    public ElementReaction(Element auraElement, Element triggerElement, @Nullable Element catalystElement,
+                           ReactionType type, float auraCost, int cooldownTicks, int duration, float radius,
+                           float intensity, float damage,
+                           @Nullable Element applyElement, float applyStacks, int applyDuration,
+                           int priority, float minAura, boolean consumeTrigger, boolean requirePlayerSource,
+                           boolean oneWay) {
+        this.auraElement = auraElement;
+        this.triggerElement = triggerElement;
+        this.catalystElement = catalystElement;
+        this.type = type;
+        this.auraCost = Math.max(0.01f, auraCost);
+        this.cooldownTicks = Math.max(0, cooldownTicks);
+        this.duration = Math.max(0, duration);
+        this.radius = Math.max(0.0f, radius);
+        this.intensity = intensity;
+        this.damage = Math.max(0.0f, damage);
+        this.applyElement = applyElement;
+        this.applyStacks = applyStacks;
+        this.applyDuration = applyDuration;
+        this.priority = priority;
+        this.minAura = Math.max(0.0f, minAura);
+        this.consumeTrigger = consumeTrigger;
+        this.requirePlayerSource = requirePlayerSource;
+        this.oneWay = oneWay;
     }
 
     public static Builder builder(Element aura, Element trigger, ReactionType type) {
@@ -138,6 +190,26 @@ public class ElementReaction {
         return priority;
     }
 
+    /** 触发所需的最小附着量（0 = 不额外限制） */
+    public float getMinAura() {
+        return minAura;
+    }
+
+    /** 是否消耗触发元素附着 */
+    public boolean isConsumeTrigger() {
+        return consumeTrigger;
+    }
+
+    /** 是否要求来源必须是玩家 */
+    public boolean isRequirePlayerSource() {
+        return requirePlayerSource;
+    }
+
+    /** 是否只注册当前方向 */
+    public boolean isOneWay() {
+        return oneWay;
+    }
+
     public static final class Builder {
         private final Element auraElement;
         private final Element triggerElement;
@@ -153,6 +225,10 @@ public class ElementReaction {
         private float applyStacks = 0;
         private int applyDuration = 0;
         private int priority = 0;
+        private float minAura = 0.0f;
+        private boolean consumeTrigger = false;
+        private boolean requirePlayerSource = false;
+        private boolean oneWay = false;
 
         private Builder(Element aura, Element trigger, ReactionType type) {
             this.auraElement = aura;
@@ -207,10 +283,31 @@ public class ElementReaction {
             return this;
         }
 
+        public Builder minAura(float minAura) {
+            this.minAura = Math.max(0.0f, minAura);
+            return this;
+        }
+
+        public Builder consumeTrigger(boolean consumeTrigger) {
+            this.consumeTrigger = consumeTrigger;
+            return this;
+        }
+
+        public Builder requirePlayerSource(boolean requirePlayerSource) {
+            this.requirePlayerSource = requirePlayerSource;
+            return this;
+        }
+
+        public Builder oneWay(boolean oneWay) {
+            this.oneWay = oneWay;
+            return this;
+        }
+
         public ElementReaction build() {
             return new ElementReaction(auraElement, triggerElement, catalystElement, type,
                     auraCost, cooldownTicks, duration, radius, intensity, damage,
-                    applyElement, applyStacks, applyDuration, priority);
+                    applyElement, applyStacks, applyDuration, priority,
+                    minAura, consumeTrigger, requirePlayerSource, oneWay);
         }
     }
 }

@@ -94,6 +94,20 @@ def main():
           all(x in custom for x in ["keywordHandler", "breakEffect", "burstEffect", "damageType"]))
     check("registerCustomElement 注册完整链",
           all(x in api for x in ["getKeywordHandler()", "getBreakEffect()", "getBurstEffect()", "getDamageType()"]))
+    # 5.7 反应系统扩展
+    reaction_type = (MAIN / "org/tp/tcdex/reaction/ReactionType.java").read_text(encoding="utf-8", errors="ignore")
+    check("反应类型含 CURSE/LEECH/BUFF",
+          all(x in reaction_type for x in ["CURSE", "LEECH", "BUFF"]))
+    reaction_mod_reg = (MAIN / "org/tp/tcdex/reaction/ReactionModuleRegistry.java").read_text(encoding="utf-8", errors="ignore")
+    check("反应模块注册含新类型",
+          all(x in reaction_mod_reg for x in ["CurseReactionModule", "LeechReactionModule", "BuffReactionModule"]))
+    reaction_def = (MAIN / "org/tp/tcdex/reaction/ElementReaction.java").read_text(encoding="utf-8", errors="ignore")
+    check("ElementReaction 含增强触发规则",
+          all(x in reaction_def for x in ["getMinAura", "isConsumeTrigger", "isRequirePlayerSource", "isOneWay"]))
+    engine = (MAIN / "org/tp/tcdex/reaction/ElementReactionEngine.java").read_text(encoding="utf-8", errors="ignore")
+    check("反应引擎执行增强触发规则",
+          "effective.getMinAura()" in engine and "effective.isConsumeTrigger()" in engine and "effective.isRequirePlayerSource()" in engine)
+
     # 6. 新元素权重池刷新
     em = (MAIN / "org/tp/tcdex/element/ElementManager.java").read_text(encoding="utf-8", errors="ignore")
     esm = (MAIN / "org/tp/tcdex/element/ElementShieldManager.java").read_text(encoding="utf-8", errors="ignore")

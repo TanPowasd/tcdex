@@ -2,9 +2,12 @@ package org.tp.tcdex.reaction;
 
 import org.tp.tcdex.element.Element;
 import org.tp.tcdex.reaction.module.AmplifyReactionModule;
+import org.tp.tcdex.reaction.module.BuffReactionModule;
 import org.tp.tcdex.reaction.module.ControlReactionModule;
+import org.tp.tcdex.reaction.module.CurseReactionModule;
 import org.tp.tcdex.reaction.module.DamageReactionModule;
 import org.tp.tcdex.reaction.module.DiffusionReactionModule;
+import org.tp.tcdex.reaction.module.LeechReactionModule;
 import org.tp.tcdex.reaction.module.ShieldReactionModule;
 
 import java.util.Map;
@@ -87,6 +90,9 @@ public final class ReactionModuleRegistry {
             case AMPLIFY -> new AmplifyReactionModule(reaction);
             case SHIELD -> new ShieldReactionModule(reaction);
             case DIFFUSION -> new DiffusionReactionModule(reaction);
+            case CURSE -> new CurseReactionModule(reaction);
+            case LEECH -> new LeechReactionModule(reaction);
+            case BUFF -> new BuffReactionModule(reaction);
         };
     }
 }
