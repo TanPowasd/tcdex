@@ -12,6 +12,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.tp.tcdex.affinity.AffinityResonanceManager;
 import org.tp.tcdex.api.ChainTriggerTime;
 import org.tp.tcdex.api.ITinkersBridge;
 import org.tp.tcdex.damage.ModDamageSources;
@@ -21,6 +22,7 @@ import org.tp.tcdex.transcendence.TranscendenceManager;
 import org.tp.tcdex.element.ElementTraceManager;
 import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
+import org.tp.tcdex.mastery.ElementMasteryManager;
 import org.tp.tcdex.light.LightLevelManager;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.network.ChainFeedbackPacket;
@@ -183,6 +185,9 @@ public final class ChainManager {
         data.markAction(now);
         float weight = actionType.getWeight();
         weight = applyChainContributionModifiers(player, element, actionType, weight);
+        weight *= AffinityResonanceManager.getChainContributionMultiplier(player);
+        weight *= ElementMasteryManager.getChainContributionMultiplier(player, element);
+        ElementMasteryManager.addXp(player, element, 2.0f);
         data.addElement(element, now, weight);
 
         if (target != null && target != player && target.isAlive()) {

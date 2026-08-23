@@ -1,6 +1,7 @@
 package org.tp.tcdex.api;
 
 import net.minecraft.world.entity.player.Player;
+import org.tp.tcdex.affinity.AffinityResonanceManager;
 import org.tp.tcdex.affinity.ElementAffinityManager;
 import org.tp.tcdex.affinity.IElementAffinity;
 import org.tp.tcdex.affinity.PlayerAffinityCapability;
@@ -39,5 +40,15 @@ public final class TcdexAffinityAPI {
 
     public static float getResistanceMultiplier(Player player, @Nullable Element element) {
         return ElementAffinityManager.getResistanceMultiplier(player, element);
+    }
+
+    /** 获取玩家当前激活的全部元素共鸣 */
+    public static List<AffinityResonanceManager.ActiveResonance> getActiveResonances(Player player) {
+        return AffinityResonanceManager.getActive(player);
+    }
+
+    /** 获取玩家当前激活的元素共鸣 id 列表 */
+    public static List<String> getActiveResonanceIds(Player player) {
+        return AffinityResonanceManager.getActiveIds(player);
     }
 }

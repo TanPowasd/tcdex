@@ -280,6 +280,73 @@ ElementReaction.builder(aura, trigger, ReactionType.NOVA)
 - 动能/动态元素护盾：通用伤害/移速提升
 
 
+### 元素共鸣（基于元素亲和）
+
+玩家设置主/副亲和后，会根据元素分类自动激活元素共鸣：
+
+| 共鸣 | 条件 | 效果 |
+|---|---|---|
+| 光能共鸣 | 主/副亲和均为 LIGHT | 反应伤害 +8% |
+| 暗影共鸣 | 主/副亲和均为 DARK | 元素状态时长 +15% |
+| 中性共鸣 | 主/副亲和均为 NEUTRAL | 能量获取 +10% |
+| 特殊共鸣 | 主/副亲和均为 SPECIAL | 破盾效率 +10% |
+| 光暗共鸣 | 同时拥有 LIGHT 与 DARK | 反应伤害 +12% |
+| 棱镜回响 | 亲和中包含棱镜 | 破盾效率 +10% |
+| 月之回响 | 亲和中包含月 | 反应伤害 +5%，连携贡献 +10% |
+| 原命共鸣 | 主亲和 + 至少两个副亲和 | 反应伤害 +5%，能量获取 +5%，连携贡献 +10% |
+
+查看当前共鸣：
+
+```text
+/tcdex affinity show
+```
+
+附属 Mod API：
+
+```java
+List<AffinityResonanceManager.ActiveResonance> list =
+        TcdexAffinityAPI.getActiveResonances(player);
+```
+
+
+### 元素精通树
+
+每个元素拥有可成长的精通树（命令/API 第一版）：
+
+- 通过攻击 / 反应 / 击杀 / 爆发 / 破盾获得该元素经验
+- 经验足够后解锁节点
+- 节点提供：反应伤害、状态时长、能量获取、连携贡献、破盾效率、爆发灌注时长加成
+- 未注册专属树的动态元素使用通用树
+
+命令：
+
+```text
+/tcdex mastery show <element>       查看元素精通树与当前解锁
+/tcdex mastery addxp <element> <n>  增加元素精通经验
+/tcdex mastery unlock <element> <node>  解锁节点
+```
+
+API：
+
+```java
+TcdexMasteryAPI.getXp(player, element);
+TcdexMasteryAPI.addXp(player, element, 10);
+TcdexMasteryAPI.unlockNode(player, element, "_offense_1");
+TcdexMasteryAPI.getTree(element);
+```
+
+经验来源：
+
+| 行为 | 经验 |
+|---|---|
+| 攻击 | 3 |
+| 触发反应 | 4（两个参与元素） |
+| 连携行为 | 2 |
+| 击杀 | 10 |
+| 释放爆发 | 15 |
+| 打破护盾 | 12 |
+
+
 ### 调试指令
 
 TCDEX 提供以下调试指令：

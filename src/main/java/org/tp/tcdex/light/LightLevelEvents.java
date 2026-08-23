@@ -1,5 +1,6 @@
 package org.tp.tcdex.light;
 
+import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.client.Minecraft;
@@ -26,6 +27,7 @@ import net.minecraftforge.client.event.RenderNameTagEvent;
 import org.tp.tcdex.ModItems;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.TcdexF;
+import org.tp.tcdex.affinity.AffinityResonanceManager;
 import org.tp.tcdex.affinity.IElementAffinity;
 import org.tp.tcdex.affinity.PlayerAffinityCapability;
 import org.tp.tcdex.chain.ChainEntry;
@@ -35,6 +37,9 @@ import org.tp.tcdex.chain.PlayerChainCapability;
 import org.tp.tcdex.debug.TcdexDebug;
 import org.tp.tcdex.element.ElementManager;
 import org.tp.tcdex.element.Element;
+import org.tp.tcdex.mastery.ElementMasteryManager;
+import org.tp.tcdex.mastery.ElementMasteryNode;
+import org.tp.tcdex.mastery.ElementMasteryTreeRegistry;
 import org.tp.tcdex.modifier.elemental.ElementStatus;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
@@ -459,6 +464,11 @@ public class LightLevelEvents {
                                                     "[亲和] 主: %s | 辅助: %s",
                                                     affinity.getPrimary() != null ? affinity.getPrimary().getId() : "无",
                                                     affinity.getSecondary().toString())));
+                                            var resonances = AffinityResonanceManager.getActive(player);
+                                            String resonanceText = resonances.isEmpty()
+                                                    ? "无"
+                                                    : String.join("、", resonances.stream().map(r -> r.name()).toList());
+                                            player.sendSystemMessage(Component.literal("[共鸣] " + resonanceText));
                                             return 1;
                                         })
                                 )
@@ -500,6 +510,82 @@ public class LightLevelEvents {
                                                             PlayerAffinityCapability.get(player).ifPresent(a -> a.setSecondary(secondary));
                                                             ctx.getSource().sendSuccess(() -> Component.literal("[亲和] 辅助亲和已设置"), true);
                                                             return 1;
+                                                        })
+                                                )
+                                        )
+                                )
+                        )
+                        .then(Commands.literal("mastery")
+                                .then(Commands.literal("show")
+                                        .then(Commands.argument("element", StringArgumentType.word())
+                                                .suggests((ctx, builder) -> {
+                                                    for (Element type : ElementRegistry.allElements()) {
+                                                        if (!Elements.KINETIC.equals(type)) {
+                                                            builder.suggest(type.getId());
+                                                        }
+                                                    }
+                                                    return builder.buildFuture();
+                                                })
+                                                .executes(ctx -> {
+                                                    Player player = ctx.getSource().getPlayerOrException();
+                                                    Element element = ElementManager.parseElement(StringArgumentType.getString(ctx, "element"));
+                                                    if (element == null || Elements.KINETIC.equals(element)) {
+                                                        ctx.getSource().sendFailure(Component.literal("[精通] 元素无效"));
+                                                        return 0;
+                                                    }
+                                                    float xp = ElementMasteryManager.getXp(player, element);
+                                                    List<String> unlocked = ElementMasteryManager.getUnlocked(player, element);
+                                                    List<ElementMasteryNode> tree = ElementMasteryTreeRegistry.getTree(element);
+                                                    player.sendSystemMessage(Component.literal(String.format(Locale.ROOT,
+                                                            "[精通] %s | 经验: %.0f | 已解锁: %d/%d",
+                                                            element.getId(), xp, unlocked.size(), tree.size())));
+                                                    for (ElementMasteryNode node : tree) {
+                                                        String mark = unlocked.contains(node.id()) ? "✔" : "✘";
+                                                        player.sendSystemMessage(Component.literal(String.format(Locale.ROOT,
+                                                                " %s [%s L%d] %s: %s (需 %.0f 经验)",
+                                                                mark, node.branch(), node.tier(), node.name(), node.description(), node.xpCost())));
+                                                    }
+                                                    return 1;
+                                                })
+                                        )
+                                )
+                                .then(Commands.literal("addxp")
+                                        .then(Commands.argument("element", StringArgumentType.word())
+                                                .then(Commands.argument("amount", FloatArgumentType.floatArg(0))
+                                                        .executes(ctx -> {
+                                                            Player player = ctx.getSource().getPlayerOrException();
+                                                            Element element = ElementManager.parseElement(StringArgumentType.getString(ctx, "element"));
+                                                            if (element == null || Elements.KINETIC.equals(element)) {
+                                                                ctx.getSource().sendFailure(Component.literal("[精通] 元素无效"));
+                                                                return 0;
+                                                            }
+                                                            float amount = FloatArgumentType.getFloat(ctx, "amount");
+                                                            ElementMasteryManager.addXp(player, element, amount);
+                                                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                                                    String.format(Locale.ROOT, "[精通] %s +%.0f 经验", element.getId(), amount)), true);
+                                                            return 1;
+                                                        })
+                                                )
+                                        )
+                                )
+                                .then(Commands.literal("unlock")
+                                        .then(Commands.argument("element", StringArgumentType.word())
+                                                .then(Commands.argument("node", StringArgumentType.word())
+                                                        .executes(ctx -> {
+                                                            Player player = ctx.getSource().getPlayerOrException();
+                                                            Element element = ElementManager.parseElement(StringArgumentType.getString(ctx, "element"));
+                                                            String nodeId = StringArgumentType.getString(ctx, "node");
+                                                            if (element == null || Elements.KINETIC.equals(element)) {
+                                                                ctx.getSource().sendFailure(Component.literal("[精通] 元素无效"));
+                                                                return 0;
+                                                            }
+                                                            boolean ok = ElementMasteryManager.unlockNode(player, element, nodeId);
+                                                            if (ok) {
+                                                                ctx.getSource().sendSuccess(() -> Component.literal("[精通] 已解锁 " + nodeId), true);
+                                                            } else {
+                                                                ctx.getSource().sendFailure(Component.literal("[精通] 无法解锁（经验不足或节点不存在）"));
+                                                            }
+                                                            return ok ? 1 : 0;
                                                         })
                                                 )
                                         )

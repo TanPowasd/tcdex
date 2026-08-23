@@ -137,6 +137,36 @@ def main():
           and "shieldBreak(LivingEntity target, Element shieldElement, float baseDamage," in shield_dmg
           and "@Nullable Player breaker" in shield_dmg)
 
+    # 5.11 元素共鸣
+    resonance = (MAIN / "org/tp/tcdex/affinity/AffinityResonanceManager.java").read_text(encoding="utf-8", errors="ignore")
+    check("元素共鸣核心已实现",
+          all(x in resonance for x in ["ActiveResonance", "getReactionDamageMultiplier", "getEnergyGainMultiplier",
+                                       "getChainContributionMultiplier", "getShieldEfficiencyMultiplier", "register"]))
+    check("元素共鸣已接入反应/能量/连携/护盾",
+          "AffinityResonanceManager.getReactionDamageMultiplier(player)" in (MAIN / "org/tp/tcdex/reaction/ElementReactionEngine.java").read_text(encoding="utf-8", errors="ignore")
+          and "AffinityResonanceManager.getEnergyGainMultiplier(player)" in (MAIN / "org/tp/tcdex/energy/ElementEnergyManager.java").read_text(encoding="utf-8", errors="ignore")
+          and "AffinityResonanceManager.getChainContributionMultiplier(player)" in (MAIN / "org/tp/tcdex/chain/ChainManager.java").read_text(encoding="utf-8", errors="ignore")
+          and "AffinityResonanceManager.getShieldEfficiencyMultiplier(player)" in (MAIN / "org/tp/tcdex/event/ElementalDamageEvents.java").read_text(encoding="utf-8", errors="ignore"))
+    affinity_api = (MAIN / "org/tp/tcdex/api/TcdexAffinityAPI.java").read_text(encoding="utf-8", errors="ignore")
+    check("元素共鸣 API 已暴露", "getActiveResonances" in affinity_api and "getActiveResonanceIds" in affinity_api)
+
+    # 5.12 元素精通树
+    mastery_dir = MAIN / "org/tp/tcdex/mastery"
+    mastery = (mastery_dir / "ElementMasteryManager.java").read_text(encoding="utf-8", errors="ignore")
+    tree = (mastery_dir / "ElementMasteryTreeRegistry.java").read_text(encoding="utf-8", errors="ignore")
+    node = (mastery_dir / "ElementMasteryNode.java").read_text(encoding="utf-8", errors="ignore")
+    check("元素精通树核心已实现",
+          all(x in mastery for x in ["addXp", "unlockNode", "getReactionDamageMultiplier", "getEnergyGainMultiplier",
+                                     "getChainContributionMultiplier", "getShieldEfficiencyMultiplier", "getBurstDurationMultiplier"])
+          and "registerTree" in tree and "getTree" in tree and "record ElementMasteryNode" in node)
+    api_mastery = (MAIN / "org/tp/tcdex/api/TcdexMasteryAPI.java").read_text(encoding="utf-8", errors="ignore")
+    check("元素精通树 API 已暴露", "TcdexMasteryAPI" in api_mastery and "unlockNode" in api_mastery and "getTree" in api_mastery)
+    check("元素精通树已接入战斗系统",
+          "ElementMasteryManager.getReactionDamageMultiplier(player" in (MAIN / "org/tp/tcdex/reaction/ElementReactionEngine.java").read_text(encoding="utf-8", errors="ignore")
+          and "ElementMasteryManager.getEnergyGainMultiplier(player" in (MAIN / "org/tp/tcdex/energy/ElementEnergyManager.java").read_text(encoding="utf-8", errors="ignore")
+          and "ElementMasteryManager.getChainContributionMultiplier(player" in (MAIN / "org/tp/tcdex/chain/ChainManager.java").read_text(encoding="utf-8", errors="ignore")
+          and "ElementMasteryManager.getShieldEfficiencyMultiplier(player" in (MAIN / "org/tp/tcdex/event/ElementalDamageEvents.java").read_text(encoding="utf-8", errors="ignore"))
+
     # 6. 新元素权重池刷新
     em = (MAIN / "org/tp/tcdex/element/ElementManager.java").read_text(encoding="utf-8", errors="ignore")
     esm = (MAIN / "org/tp/tcdex/element/ElementShieldManager.java").read_text(encoding="utf-8", errors="ignore")

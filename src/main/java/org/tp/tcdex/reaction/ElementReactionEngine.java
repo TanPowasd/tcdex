@@ -8,10 +8,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.network.PacketDistributor;
+import org.tp.tcdex.affinity.AffinityResonanceManager;
 import org.tp.tcdex.api.ITinkersBridge;
 import org.tp.tcdex.element.ElementTraceManager;
 import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
+import org.tp.tcdex.mastery.ElementMasteryManager;
 import org.tp.tcdex.mastery.ElementalMasteryManager;
 import org.tp.tcdex.modifier.elemental.ElementStatus;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
@@ -252,6 +254,11 @@ public final class ElementReactionEngine {
             // 元素反应计入连携链
             if (source instanceof Player player) {
                 ElementCombatEvents.report(player, effective.getTriggerElement(), ElementActionType.REACTION, target);
+                ElementMasteryManager.addXp(player, aura, 4.0f);
+                ElementMasteryManager.addXp(player, trigger, 4.0f);
+                for (Element catalyst : effective.getCatalystElements()) {
+                    ElementMasteryManager.addXp(player, catalyst, 2.0f);
+                }
             }
 
             // 元素反应造成伤害时，在目标头顶弹出元素符号并留下元素痕迹
@@ -338,6 +345,15 @@ public final class ElementReactionEngine {
         radius += ElementalMasteryManager.getRadiusBonus(player);
         damage *= ElementalMasteryManager.getDamageMultiplier(player);
         cooldown = (int) (cooldown * ElementalMasteryManager.getCooldownMultiplier(player));
+
+        // 元素共鸣：反应伤害与状态时长
+        damage *= AffinityResonanceManager.getReactionDamageMultiplier(player);
+        duration *= AffinityResonanceManager.getStatusDurationMultiplier(player);
+        // 元素精通树：反应伤害与状态时长
+        damage *= ElementMasteryManager.getReactionDamageMultiplier(player,
+                reaction.getAuraElement(), reaction.getTriggerElement());
+        duration *= ElementMasteryManager.getStatusDurationMultiplier(player, reaction.getAuraElement());
+        duration *= ElementMasteryManager.getStatusDurationMultiplier(player, reaction.getTriggerElement());
 
         return new ElementReaction(reaction.getAuraElement(), reaction.getTriggerElement(), reaction.getCatalystElements(),
                 reaction.getType(),

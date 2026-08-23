@@ -21,6 +21,7 @@ import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.artifact.ArtifactManager;
 import org.tp.tcdex.api.TcdexChainRegistry;
+import org.tp.tcdex.affinity.AffinityResonanceManager;
 import org.tp.tcdex.affinity.ElementAffinityManager;
 import org.tp.tcdex.chain.ElementActionType;
 import org.tp.tcdex.chain.ElementCombatEvents;
@@ -31,6 +32,7 @@ import org.tp.tcdex.element.ElementManager;
 import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
+import org.tp.tcdex.mastery.ElementMasteryManager;
 import org.tp.tcdex.shield.PrismShieldConfig;
 
 import java.util.List;
@@ -211,6 +213,8 @@ public class ElementalDamageEvents {
         efficiency = attackElement == null
                 ? dispatchKineticShieldEfficiency(tool, shieldElement, efficiency)
                 : dispatchShieldEfficiency(tool, shieldElement, efficiency);
+        efficiency *= AffinityResonanceManager.getShieldEfficiencyMultiplier(player);
+        efficiency *= ElementMasteryManager.getShieldEfficiencyMultiplier(player, shieldElement);
 
         float amount = event.getAmount();
         event.setCanceled(true);
@@ -284,6 +288,8 @@ public class ElementalDamageEvents {
         efficiency = attackElement == null
                 ? dispatchKineticShieldEfficiency(tool, Elements.PRISM, efficiency)
                 : dispatchShieldEfficiency(tool, Elements.PRISM, efficiency);
+        efficiency *= AffinityResonanceManager.getShieldEfficiencyMultiplier(player);
+        efficiency *= ElementMasteryManager.getShieldEfficiencyMultiplier(player, Elements.PRISM);
 
         float amount = event.getAmount();
         event.setCanceled(true);
@@ -390,6 +396,9 @@ public class ElementalDamageEvents {
         }
 
         applyShieldBreakEmpowerment(breaker, shieldElement);
+        if (breaker != null) {
+            ElementMasteryManager.addXp(breaker, shieldElement, 12.0f);
+        }
 
         level.playSound(null, target.getX(), target.getY(), target.getZ(), SoundEvents.GENERIC_EXPLODE, SoundSource.HOSTILE, 0.8F, 1.4F);
         if (level instanceof ServerLevel serverLevel) {

@@ -13,12 +13,14 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.tp.tcdex.affinity.AffinityResonanceManager;
 import org.tp.tcdex.artifact.ArtifactManager;
 import org.tp.tcdex.chain.ElementActionType;
 import org.tp.tcdex.chain.ElementCombatEvents;
 
 import org.tp.tcdex.element.Element;
 import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
+import org.tp.tcdex.mastery.ElementMasteryManager;
 import org.tp.tcdex.element.ElementManager;
 import org.tp.tcdex.transcendence.TranscendenceManager;
 
@@ -84,21 +86,30 @@ public final class ElementEnergyManager {
         if (element != null) {
             player.getPersistentData().putString(LAST_ELEMENT_TAG, element.getId());
         }
-        addEnergy(player, HIT_GAIN * getRechargeEfficiency(player));
+        addEnergy(player, HIT_GAIN * getRechargeEfficiency(player)
+                * AffinityResonanceManager.getEnergyGainMultiplier(player)
+                * ElementMasteryManager.getEnergyGainMultiplier(player, element));
+        ElementMasteryManager.addXp(player, element, 3.0f);
     }
 
     public static void onPlayerKill(Player player, Element element) {
         if (element != null) {
             player.getPersistentData().putString(LAST_ELEMENT_TAG, element.getId());
         }
-        addEnergy(player, KILL_GAIN * getRechargeEfficiency(player));
+        addEnergy(player, KILL_GAIN * getRechargeEfficiency(player)
+                * AffinityResonanceManager.getEnergyGainMultiplier(player)
+                * ElementMasteryManager.getEnergyGainMultiplier(player, element));
+        ElementMasteryManager.addXp(player, element, 10.0f);
     }
 
     public static void onPlayerDamagedByElement(Player player, Element element) {
         if (element != null) {
             player.getPersistentData().putString(LAST_ELEMENT_TAG, element.getId());
         }
-        addEnergy(player, HURT_GAIN * getRechargeEfficiency(player));
+        addEnergy(player, HURT_GAIN * getRechargeEfficiency(player)
+                * AffinityResonanceManager.getEnergyGainMultiplier(player)
+                * ElementMasteryManager.getEnergyGainMultiplier(player, element));
+        ElementMasteryManager.addXp(player, element, 1.0f);
     }
 
     // ===== 当前爆发元素 =====
@@ -162,6 +173,7 @@ public final class ElementEnergyManager {
     /** 应用七元素爆发效果（阶段 2：通过 ElementBurstRegistry 分派） */
     private static void applyBurst(Player player, Element element) {
         org.tp.tcdex.element.ElementBurstRegistry.execute(player.level(), player, element);
+        ElementMasteryManager.addXp(player, element, 15.0f);
         applyBurstEmpowerment(player, element);
     }
 
@@ -172,7 +184,7 @@ public final class ElementEnergyManager {
         if (element == null || player.level().isClientSide) {
             return;
         }
-        int duration = BURST_DURATION;
+        int duration = (int) (BURST_DURATION * ElementMasteryManager.getBurstDurationMultiplier(player, element));
         int amp = 1;
         if (Elements.SOLAR.equals(element)) {
             player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, amp, false, true));
