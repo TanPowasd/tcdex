@@ -1,0 +1,19 @@
+{
+  "type": "mymod:ember",
+  "category": "LIGHT",
+  "displayName": "余烬",
+  "color": 16730624,
+  "particle": "flame",
+  "stacksPerHit": 10.0,
+  "stateDuration": 80,
+  "doTPerStack": 0.015,
+  "auraPerHit": 1.0,
+  "chargeable": true,
+  "shieldWeight": 1,
+  "counter": "arc",
+  "keywords": ["ignite"],
+  "environment": "fire",
+  "keyword": "solar",
+  "break": "solar",
+  "burst": "solar"
+}
