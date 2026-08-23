@@ -14,9 +14,13 @@ import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.Set;
 import org.tp.tcdex.element.Elements;
 
 /**
@@ -35,6 +39,28 @@ public final class BreakFinisherRegistry {
 
     private static final Map<Element, BreakFinisher> FINISHERS = new HashMap<>();
     private static final Map<Element, String> NAMES = new HashMap<>();
+
+    /** 按连携元素组合匹配的终结技（比破绽来源更优先） */
+    private static final List<ChainFinisherEntry> CHAIN_FINISHERS = new ArrayList<>();
+
+    /** 未注册来源/动态元素使用的基础回落终结 */
+    private static BreakFinisher FALLBACK = new BreakFinisher() {
+        @Override
+        public void execute(ServerLevel level, Player player, LivingEntity target, List<Element> elements) {
+            if (elements.isEmpty()) {
+                return;
+            }
+            Element element = elements.get(0);
+            target.hurt(ModDamageSources.element(player, element), 4.0f);
+            burst(level, target, element, ParticleTypes.FIREWORK, 20);
+            play(level, target, SoundEvents.AMETHYST_BLOCK_CHIME, 1.2f);
+        }
+
+        @Override
+        public String displayName() {
+            return "命定终结";
+        }
+    };
 
     static {
         registerDefaults();
@@ -73,6 +99,43 @@ public final class BreakFinisherRegistry {
         registerDefaults();
     }
 
+    /**
+     * 注册一个按连携元素组合匹配的终结技。
+     *
+     * @param required 连携链中必须包含的元素
+     * @param finisher 终结执行器
+     * @param name     显示名
+     * @param priority 数值越大越优先
+     */
+    public static void registerChainFinisher(List<Element> required, BreakFinisher finisher, String name, int priority) {
+        if (required == null || required.isEmpty() || finisher == null) {
+            return;
+        }
+        CHAIN_FINISHERS.add(new ChainFinisherEntry(
+                new LinkedHashSet<>(required), finisher, name, priority));
+        CHAIN_FINISHERS.sort(Comparator.comparingInt(ChainFinisherEntry::priority).reversed());
+    }
+
+    /** 设置无匹配来源时的通用回落终结 */
+    public static void setFallback(BreakFinisher finisher) {
+        if (finisher != null) {
+            FALLBACK = finisher;
+        }
+    }
+
+    /** 根据连携元素与破绽来源解析实际执行的终结技 */
+    @Nullable
+    private static BreakFinisher resolve(ServerLevel level, Player player, LivingEntity target,
+                                         List<Element> elements, @Nullable Element breakSource) {
+        for (ChainFinisherEntry entry : CHAIN_FINISHERS) {
+            if (entry.required().stream().allMatch(elements::contains)) {
+                return entry.finisher();
+            }
+        }
+        BreakFinisher source = FINISHERS.get(breakSource);
+        return source != null ? source : FALLBACK;
+    }
+
     @Nullable
     public static BreakFinisher get(@Nullable Element breakSource) {
         return FINISHERS.get(breakSource);
@@ -80,7 +143,19 @@ public final class BreakFinisherRegistry {
 
     /** 终结名称（弹字用） */
     public static String finisherName(@Nullable Element breakSource) {
-        return NAMES.getOrDefault(breakSource, "命定终结");
+        return finisherName(breakSource, List.of());
+    }
+
+    /** 根据连携元素与破绽来源解析终结名称（链组合优先） */
+    public static String finisherName(@Nullable Element breakSource, List<Element> elements) {
+        if (elements != null) {
+            for (ChainFinisherEntry entry : CHAIN_FINISHERS) {
+                if (entry.required().stream().allMatch(elements::contains)) {
+                    return entry.name();
+                }
+            }
+        }
+        return NAMES.getOrDefault(breakSource, FALLBACK.displayName() != null ? FALLBACK.displayName() : "命定终结");
     }
 
     /**
@@ -91,11 +166,17 @@ public final class BreakFinisherRegistry {
         if (level.isClientSide) {
             return;
         }
-        BreakFinisher finisher = FINISHERS.get(breakSource);
-        if (finisher == null || !(level instanceof ServerLevel serverLevel)) {
+        if (!(level instanceof ServerLevel serverLevel)) {
             return;
         }
-        finisher.execute(serverLevel, player, target, elements);
+        BreakFinisher finisher = resolve(serverLevel, player, target, elements, breakSource);
+        if (finisher != null) {
+            finisher.execute(serverLevel, player, target, elements);
+        }
+    }
+
+    private record ChainFinisherEntry(Set<Element> required, BreakFinisher finisher,
+                                       String name, int priority) {
     }
 
     // ===== 内置形态 =====

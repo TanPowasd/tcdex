@@ -88,4 +88,27 @@ public final class TcdexChainRegistry {
         org.tp.tcdex.chain.BreakFinisherRegistry.unregister(breakSource);
         org.tp.tcdex.chain.BreakFinisherRegistry.reloadDefaults();
     }
+
+    /**
+     * 注册按连携元素组合匹配的终结技。
+     *
+     * <p>当连携链包含 {@code required} 中全部元素且目标处于破绽时，
+     * 该终结技会优先于破绽来源形态被选择。</p>
+     *
+     * @param required 连携链必须包含的元素
+     * @param finisher 终结执行器
+     * @param name     显示名（弹字）
+     * @param priority 数值越大越优先
+     */
+    public static synchronized void registerChainFinisher(List<Element> required,
+                                                          BreakFinisher finisher,
+                                                          String name,
+                                                          int priority) {
+        org.tp.tcdex.chain.BreakFinisherRegistry.registerChainFinisher(required, finisher, name, priority);
+    }
+
+    /** 设置无匹配来源/动态元素时的通用回落终结技 */
+    public static synchronized void setFallbackFinisher(BreakFinisher finisher) {
+        org.tp.tcdex.chain.BreakFinisherRegistry.setFallback(finisher);
+    }
 }

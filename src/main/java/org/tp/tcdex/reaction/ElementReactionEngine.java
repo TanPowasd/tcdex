@@ -48,8 +48,11 @@ public final class ElementReactionEngine {
     /** 元素反应总开关（配置 elementReactionsEnabled） */
     private static boolean enabled = true;
 
-    /** 防止反应模块造成的元素伤害再次进入反应管线导致递归/失控连锁 */
-    private static final ThreadLocal<Boolean> IN_REACTION = ThreadLocal.withInitial(() -> false);
+    /** 反应链最大深度（防止递归失控） */
+    private static final int MAX_CHAIN_DEPTH = 8;
+
+    /** 当前反应嵌套深度，用于支持有限反应链 */
+    private static final ThreadLocal<Integer> REACTION_DEPTH = ThreadLocal.withInitial(() -> 0);
 
     private ElementReactionEngine() {
     }
@@ -150,10 +153,10 @@ public final class ElementReactionEngine {
      */
     private static boolean executeReaction(LivingEntity target, Element aura, Element trigger,
                                            ElementReaction reaction, @Nullable LivingEntity source) {
-        if (aura == null || trigger == null || aura.equals(trigger) || IN_REACTION.get()) {
+        if (aura == null || trigger == null || aura.equals(trigger) || REACTION_DEPTH.get() >= MAX_CHAIN_DEPTH) {
             return false;
         }
-        IN_REACTION.set(true);
+        REACTION_DEPTH.set(REACTION_DEPTH.get() + 1);
         try {
             Level level = target.level();
             IElementalEntity data = IElementalEntity.of(target);
@@ -204,14 +207,15 @@ public final class ElementReactionEngine {
                 }
             }
 
-            // 三元反应：还需要目标身上有催化剂元素附着
-            if (effective.getCatalystElement() != null) {
-                Element catalyst = effective.getCatalystElement();
+            // 多催化剂反应：需要目标身上拥有全部催化剂附着
+            for (Element catalyst : effective.getCatalystElements()) {
                 ElementStatus catalystStatus = data.getAllElementStates().get(catalyst);
                 if (catalystStatus == null || catalystStatus.aura <= 0) {
                     return false;
                 }
-                float catalystCost = Math.max(0.1f, effective.getAuraCost() * 0.5f);
+                float catalystCost = effective.getCatalystCost() > 0
+                        ? effective.getCatalystCost()
+                        : Math.max(0.1f, effective.getAuraCost() * 0.5f);
                 float catalystConsumed = data.consumeAura(catalyst, catalystCost);
                 if (catalystConsumed <= 0) {
                     return false;
@@ -259,9 +263,14 @@ public final class ElementReactionEngine {
 
             dispatchReactionTriggered(source, target, effective);
             debugReactionTriggered(source, target, effective);
+
+            // 反应链：若反应定义了连锁深度并施加了新元素，尝试用它继续触发后续反应
+            if (effective.getChainDepth() > 0 && effective.getApplyElement() != null) {
+                tryTriggerReaction(target, effective.getApplyElement(), source);
+            }
             return true;
         } finally {
-            IN_REACTION.remove();
+            REACTION_DEPTH.set(REACTION_DEPTH.get() - 1);
         }
     }
 
@@ -275,7 +284,7 @@ public final class ElementReactionEngine {
         float intensity = module.modifyIntensity(context, reaction.getIntensity());
         int cooldown = module.modifyCooldown(context, reaction.getCooldownTicks());
         return new ElementReaction(
-                reaction.getAuraElement(), reaction.getTriggerElement(), reaction.getCatalystElement(),
+                reaction.getAuraElement(), reaction.getTriggerElement(), reaction.getCatalystElements(),
                 reaction.getType(),
                 Math.max(0.01f, auraCost),
                 Math.max(0, cooldown),
@@ -286,7 +295,7 @@ public final class ElementReactionEngine {
                 reaction.getApplyElement(), reaction.getApplyStacks(), reaction.getApplyDuration(),
                 reaction.getPriority(),
                 reaction.getMinAura(), reaction.isConsumeTrigger(), reaction.isRequirePlayerSource(),
-                reaction.isOneWay());
+                reaction.getCatalystCost(), reaction.getChainDepth(), reaction.isOneWay());
     }
 
     /** 通过攻击者手持匠魂工具上的 REACTION hook 调整反应参数 */
@@ -330,7 +339,7 @@ public final class ElementReactionEngine {
         damage *= ElementalMasteryManager.getDamageMultiplier(player);
         cooldown = (int) (cooldown * ElementalMasteryManager.getCooldownMultiplier(player));
 
-        return new ElementReaction(reaction.getAuraElement(), reaction.getTriggerElement(), reaction.getCatalystElement(),
+        return new ElementReaction(reaction.getAuraElement(), reaction.getTriggerElement(), reaction.getCatalystElements(),
                 reaction.getType(),
                 Math.max(0.01f, auraCost),
                 Math.max(0, cooldown),
@@ -341,7 +350,7 @@ public final class ElementReactionEngine {
                 reaction.getApplyElement(), reaction.getApplyStacks(), reaction.getApplyDuration(),
                 reaction.getPriority(),
                 reaction.getMinAura(), reaction.isConsumeTrigger(), reaction.isRequirePlayerSource(),
-                reaction.isOneWay());
+                reaction.getCatalystCost(), reaction.getChainDepth(), reaction.isOneWay());
     }
 
     /** 反应触发后回调所有攻击者工具上的 REACTION hook */
@@ -384,11 +393,13 @@ public final class ElementReactionEngine {
         if (!TcdexDebug.isReactionDebugEnabled()) {
             return;
         }
-        String reactionPath = reaction.getAuraElement().getId()
-                + (reaction.getCatalystElement() != null ? "+" + reaction.getCatalystElement().getId() : "")
-                + "+" + reaction.getTriggerElement().getId();
+        StringBuilder reactionPath = new StringBuilder(reaction.getAuraElement().getId());
+        for (Element catalyst : reaction.getCatalystElements()) {
+            reactionPath.append('+').append(catalyst.getId());
+        }
+        reactionPath.append('+').append(reaction.getTriggerElement().getId());
         String message = String.format("[TCDEX反应] %s -> %s | 目标: %s",
-                reactionPath, reaction.getType().name(), target.getDisplayName().getString());
+                reactionPath.toString(), reaction.getType().name(), target.getDisplayName().getString());
         if (source instanceof Player player) {
             player.sendSystemMessage(Component.literal(message));
         } else if (target instanceof Player player) {

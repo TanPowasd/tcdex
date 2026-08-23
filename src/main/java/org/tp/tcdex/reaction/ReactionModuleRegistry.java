@@ -8,7 +8,10 @@ import org.tp.tcdex.reaction.module.CurseReactionModule;
 import org.tp.tcdex.reaction.module.DamageReactionModule;
 import org.tp.tcdex.reaction.module.DiffusionReactionModule;
 import org.tp.tcdex.reaction.module.LeechReactionModule;
+import org.tp.tcdex.reaction.module.NovaReactionModule;
+import org.tp.tcdex.reaction.module.PurifyReactionModule;
 import org.tp.tcdex.reaction.module.ShieldReactionModule;
+import org.tp.tcdex.reaction.module.VitalityReactionModule;
 
 import java.util.Map;
 import java.util.HashMap;
@@ -93,6 +96,9 @@ public final class ReactionModuleRegistry {
             case CURSE -> new CurseReactionModule(reaction);
             case LEECH -> new LeechReactionModule(reaction);
             case BUFF -> new BuffReactionModule(reaction);
+            case NOVA -> new NovaReactionModule(reaction);
+            case PURIFY -> new PurifyReactionModule(reaction);
+            case VITALITY -> new VitalityReactionModule(reaction);
         };
     }
 }

@@ -128,7 +128,7 @@ TCDEX 使用原神式“附着量 / 消耗 / 冷却”模型：
 1. 元素攻击会给目标叠加元素附着量。
 2. 当目标已有元素 A，再次受到元素 B 攻击时，尝试查找 A+B 反应。
 3. 如果满足附着量、冷却、催化剂等条件，则消耗附着并触发反应。
-4. 反应由 `ElementReactionModule` 执行，支持伤害、控制、增幅、护盾、扩散、诅咒、汲取、增益八类。
+4. 反应由 `ElementReactionModule` 执行，支持伤害、控制、增幅、护盾、扩散、诅咒、汲取、增益、新星、净化、生机十一类。
 
 ### 反应类型
 
@@ -142,6 +142,9 @@ TCDEX 使用原神式“附着量 / 消耗 / 冷却”模型：
 | `CURSE` | 给目标施加虚弱/缓慢/中毒等负面状态 |
 | `LEECH` | 对目标造成伤害并治疗/强化来源 |
 | `BUFF` | 给来源或友方施加正面状态 |
+| `NOVA` | 小范围爆发，带伤害与向外击退 |
+| `PURIFY` | 清除常见负面状态并短暂提供伤害抗性 |
+| `VITALITY` | 治疗来源/目标并附加再生 |
 
 ### 默认反应覆盖
 
@@ -173,6 +176,24 @@ ElementReaction.builder(aura, trigger, ReactionType.CURSE)
 ```
 
 - `oneWay` 适合在已有反应表占满时补充单向反应，避免覆盖现有双向/三元反应。
+
+### 催化剂增强
+
+`ElementReaction.Builder` 现在支持多催化剂与自定义催化剂消耗：
+
+```java
+ElementReaction.builder(aura, trigger, ReactionType.NOVA)
+        .addCatalyst(Elements.SINKSTAR)
+        .addCatalyst(Elements.MOON)
+        .addCatalyst(Elements.MOON)
+        .catalystCost(0.75f) // 每个催化剂消耗量；0 = 自动按 auraCost * 0.5
+        .chainDepth(2)        // 反应成功后，用施加的元素继续连锁触发最多 2 次
+        .build();
+```
+
+- 目标必须同时拥有全部催化剂附着才会触发；
+- 每个催化剂会按 `catalystCost`（或默认值）分别消耗并进入反应冷却；
+- `chainDepth` 控制反应链：当反应触发了 `applyElement` 时，会尝试用该元素继续触发后续反应，最大深度防递归。
 
 ### 反应数值调整
 
@@ -624,6 +645,34 @@ TcdexChainRegistry.unregisterBreakFinisher(Elements.SOLAR);
 ```
 
 内置形态：烈日=燃尽、电能=过载、虚空=湮灭、冰影=碎裂、缚丝=绞断、月=月蚀、动能=防御崩坏。
+
+#### 链组合终结技（v2 扩展）
+
+除按破绽来源分派外，还可以按“连携链包含哪些元素”注册终结技：
+
+```java
+TcdexChainRegistry.registerChainFinisher(
+        List.of(Elements.SOLAR, Elements.VOID),  // 连携链必须包含的元素
+        new BreakFinisher() {
+            @Override
+            public void execute(ServerLevel level, Player player, LivingEntity target,
+                                List<Element> chainElements) {
+                // 自定义链组合终结效果
+            }
+        },
+        "日湮终结",   // 弹字显示名
+        80            // 优先级：数值越大越优先
+);
+
+// 自定义/动态元素没有专属终结时，可设置通用回落：
+TcdexChainRegistry.setFallbackFinisher(new BreakFinisher() {
+    @Override
+    public void execute(ServerLevel level, Player player, LivingEntity target,
+                        List<Element> chainElements) {
+        // 默认会按第一个链元素造成伤害并播放元素粒子
+    }
+});
+```
 
 ---
 

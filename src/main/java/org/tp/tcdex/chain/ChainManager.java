@@ -707,7 +707,7 @@ public final class ChainManager {
         // v2：按破绽类型执行专属终结演出/效果，并弹字反馈
         Element breakSource = IElementalEntity.of(target).getBreakSource();
         BreakFinisherRegistry.execute(level, player, target, elements, breakSource);
-        sendFinisherFeedback(player, breakSource);
+        sendFinisherFeedback(player, breakSource, elements);
 
         // 终结后消耗破绽窗口
         dispatchChainFinisher(player, target, elements);
@@ -784,9 +784,10 @@ public final class ChainManager {
         sendFeedback(player, text, color, ChainFeedbackPacket.KIND_TIER);
     }
 
-    /** 终结技反馈：按破绽来源元素着色 */
-    private static void sendFinisherFeedback(Player player, @Nullable Element breakSource) {
-        String name = BreakFinisherRegistry.finisherName(breakSource);
+    /** 终结技反馈：链组合名称优先，其次破绽来源元素着色 */
+    private static void sendFinisherFeedback(Player player, @Nullable Element breakSource,
+                                             List<Element> elements) {
+        String name = BreakFinisherRegistry.finisherName(breakSource, elements);
         int color = breakSource != null ? breakSource.getColor() : 0xFFF2F2F2;
         sendFeedback(player, Component.literal(name), color, ChainFeedbackPacket.KIND_FINISHER);
     }

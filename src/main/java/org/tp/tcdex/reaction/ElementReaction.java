@@ -2,6 +2,9 @@ package org.tp.tcdex.reaction;
 
 import org.tp.tcdex.element.Element;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import javax.annotation.Nullable;
 
 /**
@@ -19,8 +22,11 @@ public class ElementReaction {
 
     private final Element auraElement;
     private final Element triggerElement;
-    @Nullable
-    private final Element catalystElement;
+    private final List<Element> catalystElements;
+    /** 每个催化剂的消耗量；0 表示自动按 auraCost * 0.5 计算 */
+    private final float catalystCost;
+    /** 反应链最大连锁次数；0 = 不连锁 */
+    private final int chainDepth;
     private final ReactionType type;
     private final float auraCost;
     private final int cooldownTicks;
@@ -81,7 +87,9 @@ public class ElementReaction {
                            int priority, float minAura, boolean consumeTrigger, boolean requirePlayerSource) {
         this.auraElement = auraElement;
         this.triggerElement = triggerElement;
-        this.catalystElement = catalystElement;
+        this.catalystElements = catalystElement == null ? List.of() : List.of(catalystElement);
+        this.catalystCost = 0.0f;
+        this.chainDepth = 0;
         this.type = type;
         this.auraCost = Math.max(0.01f, auraCost);
         this.cooldownTicks = Math.max(0, cooldownTicks);
@@ -108,7 +116,9 @@ public class ElementReaction {
                            boolean oneWay) {
         this.auraElement = auraElement;
         this.triggerElement = triggerElement;
-        this.catalystElement = catalystElement;
+        this.catalystElements = catalystElement == null ? List.of() : List.of(catalystElement);
+        this.catalystCost = 0.0f;
+        this.chainDepth = 0;
         this.type = type;
         this.auraCost = Math.max(0.01f, auraCost);
         this.cooldownTicks = Math.max(0, cooldownTicks);
@@ -126,6 +136,37 @@ public class ElementReaction {
         this.oneWay = oneWay;
     }
 
+    /** 带完整触发规则、单向标记与多催化剂的构造器 */
+    public ElementReaction(Element auraElement, Element triggerElement, @Nullable List<Element> catalystElements,
+                           ReactionType type, float auraCost, int cooldownTicks, int duration, float radius,
+                           float intensity, float damage,
+                           @Nullable Element applyElement, float applyStacks, int applyDuration,
+                           int priority, float minAura, boolean consumeTrigger, boolean requirePlayerSource,
+                           float catalystCost, int chainDepth, boolean oneWay) {
+        this.auraElement = auraElement;
+        this.triggerElement = triggerElement;
+        this.catalystElements = catalystElements == null
+                ? Collections.emptyList()
+                : Collections.unmodifiableList(new ArrayList<>(catalystElements));
+        this.type = type;
+        this.auraCost = Math.max(0.01f, auraCost);
+        this.cooldownTicks = Math.max(0, cooldownTicks);
+        this.duration = Math.max(0, duration);
+        this.radius = Math.max(0.0f, radius);
+        this.intensity = intensity;
+        this.damage = Math.max(0.0f, damage);
+        this.applyElement = applyElement;
+        this.applyStacks = applyStacks;
+        this.applyDuration = applyDuration;
+        this.priority = priority;
+        this.minAura = Math.max(0.0f, minAura);
+        this.consumeTrigger = consumeTrigger;
+        this.requirePlayerSource = requirePlayerSource;
+        this.catalystCost = Math.max(0.0f, catalystCost);
+        this.chainDepth = Math.max(0, chainDepth);
+        this.oneWay = oneWay;
+    }
+
     public static Builder builder(Element aura, Element trigger, ReactionType type) {
         return new Builder(aura, trigger, type);
     }
@@ -140,7 +181,22 @@ public class ElementReaction {
 
     @Nullable
     public Element getCatalystElement() {
-        return catalystElement;
+        return catalystElements.isEmpty() ? null : catalystElements.get(0);
+    }
+
+    /** 获取全部催化剂（可为空） */
+    public List<Element> getCatalystElements() {
+        return catalystElements;
+    }
+
+    /** 每个催化剂的消耗量；0 = 自动按 auraCost * 0.5 */
+    public float getCatalystCost() {
+        return catalystCost;
+    }
+
+    /** 反应链最大连锁次数；0 = 不连锁 */
+    public int getChainDepth() {
+        return chainDepth;
     }
 
     public ReactionType getType() {
@@ -213,7 +269,9 @@ public class ElementReaction {
     public static final class Builder {
         private final Element auraElement;
         private final Element triggerElement;
-        private Element catalystElement;
+        private final List<Element> catalystElements = new ArrayList<>();
+        private float catalystCost = 0.0f;
+        private int chainDepth = 0;
         private final ReactionType type;
         private float auraCost = 1.0f;
         private int cooldownTicks = 40;
@@ -237,7 +295,23 @@ public class ElementReaction {
         }
 
         public Builder catalyst(Element catalystElement) {
-            this.catalystElement = catalystElement;
+            if (catalystElement != null && !catalystElements.contains(catalystElement)) {
+                catalystElements.add(catalystElement);
+            }
+            return this;
+        }
+
+        public Builder addCatalyst(Element catalystElement) {
+            return catalyst(catalystElement);
+        }
+
+        public Builder catalystCost(float catalystCost) {
+            this.catalystCost = Math.max(0.0f, catalystCost);
+            return this;
+        }
+
+        public Builder chainDepth(int chainDepth) {
+            this.chainDepth = Math.max(0, chainDepth);
             return this;
         }
 
@@ -304,10 +378,10 @@ public class ElementReaction {
         }
 
         public ElementReaction build() {
-            return new ElementReaction(auraElement, triggerElement, catalystElement, type,
+            return new ElementReaction(auraElement, triggerElement, catalystElements, type,
                     auraCost, cooldownTicks, duration, radius, intensity, damage,
                     applyElement, applyStacks, applyDuration, priority,
-                    minAura, consumeTrigger, requirePlayerSource, oneWay);
+                    minAura, consumeTrigger, requirePlayerSource, catalystCost, chainDepth, oneWay);
         }
     }
 }
