@@ -126,6 +126,17 @@ def main():
     chain_reg = (MAIN / "org/tp/tcdex/api/TcdexChainRegistry.java").read_text(encoding="utf-8", errors="ignore")
     check("链终结技 API 暴露", "registerChainFinisher" in chain_reg and "setFallbackFinisher" in chain_reg)
 
+    # 5.9 元素能量与爆发
+    energy = (MAIN / "org/tp/tcdex/energy/ElementEnergyManager.java").read_text(encoding="utf-8", errors="ignore")
+    check("元素爆发灌注已接入", "applyBurstEmpowerment" in energy
+          and "ElementBurstRegistry.execute" in energy and "Elements.PRISM" in energy)
+
+    # 5.10 护盾破盾者赋能
+    shield_dmg = (MAIN / "org/tp/tcdex/event/ElementalDamageEvents.java").read_text(encoding="utf-8", errors="ignore")
+    check("破盾者赋能已接入", "applyShieldBreakEmpowerment" in shield_dmg
+          and "shieldBreak(LivingEntity target, Element shieldElement, float baseDamage," in shield_dmg
+          and "@Nullable Player breaker" in shield_dmg)
+
     # 6. 新元素权重池刷新
     em = (MAIN / "org/tp/tcdex/element/ElementManager.java").read_text(encoding="utf-8", errors="ignore")
     esm = (MAIN / "org/tp/tcdex/element/ElementShieldManager.java").read_text(encoding="utf-8", errors="ignore")

@@ -9,6 +9,8 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -232,7 +234,7 @@ public class ElementalDamageEvents {
             // 破盾：爆炸 + 目标获得护盾元素状态（破盾 hook 可调整爆炸伤害/触发联动）
             float breakDamage = target.getMaxHealth() * BREAK_HEALTH_PERCENT;
             breakDamage = dispatchShieldBreak(tool, target, shieldElement, breakDamage, player);
-            shieldBreak(target, shieldElement, breakDamage);
+            shieldBreak(target, shieldElement, breakDamage, player);
             // 溢出伤害按原效率折算回真实值，以攻击类型结算
             target.hurt(attackSource(player, attackElement), overflow / efficiency);
             // 元素使徒：护盾层数 > 0 时，破碎后立即生成下一层随机元素盾
@@ -303,7 +305,7 @@ public class ElementalDamageEvents {
             // 破盾：爆炸 + 目标获得棱镜状态（破盾 hook 可调整爆炸伤害/触发联动）；元素攻击保留（分配时固化）
             float breakDamage = target.getMaxHealth() * BREAK_HEALTH_PERCENT;
             breakDamage = dispatchShieldBreak(tool, target, Elements.PRISM, breakDamage, player);
-            shieldBreak(target, Elements.PRISM, breakDamage);
+            shieldBreak(target, Elements.PRISM, breakDamage, player);
             // 破盾那击：溢出伤害按效率折算回真实值，以攻击类型结算（破盾后伤害才能打到血量）
             target.hurt(attackSource(player, attackElement), overflow / efficiency);
             if (TcdexDebug.isElementalEnabled()) {
@@ -369,6 +371,12 @@ public class ElementalDamageEvents {
 
     /** 破盾演出：AOE 爆炸（吃护盾元素抗性）+ 目标获得护盾元素状态（50 层）。只影响非玩家实体（命运2：破盾爆炸不伤玩家） */
     public static void shieldBreak(LivingEntity target, Element shieldElement, float baseDamage) {
+        shieldBreak(target, shieldElement, baseDamage, null);
+    }
+
+    /** 破盾演出 + 破盾者赋能：由玩家打破时给予短时增益 */
+    public static void shieldBreak(LivingEntity target, Element shieldElement, float baseDamage,
+                                   @Nullable Player breaker) {
         Level level = target.level();
         float damage = baseDamage * ElementManager.getResistance(target, shieldElement);
         // 动能护盾破碎 → 动能伤害爆炸；元素护盾破碎 → 对应元素伤害爆炸
@@ -381,9 +389,56 @@ public class ElementalDamageEvents {
             IElementalEntity.of(target).addElementState(shieldElement, 50, 100);
         }
 
+        applyShieldBreakEmpowerment(breaker, shieldElement);
+
         level.playSound(null, target.getX(), target.getY(), target.getZ(), SoundEvents.GENERIC_EXPLODE, SoundSource.HOSTILE, 0.8F, 1.4F);
         if (level instanceof ServerLevel serverLevel) {
             serverLevel.sendParticles(ParticleTypes.EXPLOSION, target.getX(), target.getY() + 0.5, target.getZ(), 8, 0.4, 0.4, 0.4, 0.02);
+        }
+    }
+
+    /** 破盾者赋能：玩家破盾后获得对应护盾元素的短时增益 */
+    private static void applyShieldBreakEmpowerment(@Nullable Player player, Element shieldElement) {
+        if (player == null || player.level().isClientSide || shieldElement == null) {
+            return;
+        }
+        int duration = 120;
+        int amp = 1;
+        if (Elements.SOLAR.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, duration, 0, false, true));
+        } else if (Elements.ARC.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, 0, false, true));
+        } else if (Elements.VOID.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, duration, amp, false, true));
+        } else if (Elements.STASIS.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, duration, 0, false, true));
+        } else if (Elements.STRAND.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, 0, false, true));
+        } else if (Elements.SINKSTAR.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.JUMP, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, duration, 0, false, true));
+        } else if (Elements.MISTFLOW.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, duration, 0, false, true));
+        } else if (Elements.MOON.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, duration, 0, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, 0, false, true));
+        } else if (Elements.TIDE.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING, duration, 0, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, duration, 0, false, true));
+        } else if (Elements.PRISM.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, duration, amp, false, true));
+        } else if (Elements.KINETIC.equals(shieldElement)) {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, 0, false, true));
+        } else {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, 0, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, duration, 0, false, true));
         }
     }
 

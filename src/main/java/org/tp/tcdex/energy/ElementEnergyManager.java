@@ -156,11 +156,61 @@ public final class ElementEnergyManager {
             target.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 100, 2, false, true));
         }
         playBurst(player, ParticleTypes.FIREWORK, SoundEvents.DRAGON_FIREBALL_EXPLODE, 60);
+        applyBurstEmpowerment(player, Elements.PRISM);
     }
 
     /** 应用七元素爆发效果（阶段 2：通过 ElementBurstRegistry 分派） */
     private static void applyBurst(Player player, Element element) {
         org.tp.tcdex.element.ElementBurstRegistry.execute(player.level(), player, element);
+        applyBurstEmpowerment(player, element);
+    }
+
+    /**
+     * 元素爆发灌注：释放爆发后按元素给玩家附加短时增益，形成“能量→爆发→强化”闭环。
+     */
+    private static void applyBurstEmpowerment(Player player, Element element) {
+        if (element == null || player.level().isClientSide) {
+            return;
+        }
+        int duration = BURST_DURATION;
+        int amp = 1;
+        if (Elements.SOLAR.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, duration, 0, false, true));
+        } else if (Elements.ARC.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, 0, false, true));
+        } else if (Elements.VOID.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, duration, amp, false, true));
+        } else if (Elements.STASIS.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, duration, 0, false, true));
+        } else if (Elements.STRAND.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, 0, false, true));
+        } else if (Elements.SINKSTAR.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.JUMP, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, duration, 0, false, true));
+        } else if (Elements.MISTFLOW.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, duration, 0, false, true));
+        } else if (Elements.MOON.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, duration, 0, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, 0, false, true));
+        } else if (Elements.TIDE.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING, duration, 0, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, duration, 0, false, true));
+        } else if (Elements.PRISM.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, amp, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, duration, amp, false, true));
+        } else if (Elements.KINETIC.equals(element)) {
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, 0, false, true));
+        } else {
+            // 动态/自定义元素：通用爆发灌注
+            player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, duration, 0, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, duration, 0, false, true));
+        }
     }
 
     private static void playBurst(Player player, ParticleOptions particle, SoundEvent sound, int count) {
