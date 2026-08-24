@@ -1159,4 +1159,4 @@ java tools/texturegen/TextureGenerator.java --item prism_ingot A78BFA ingot
 
 ## 许可证
 
-MIT
+MIT，见 [LICENSE](LICENSE)。

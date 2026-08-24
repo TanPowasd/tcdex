@@ -8,14 +8,69 @@
 - JSON/API 新建动态元素路径是否完整
 - 编译是否通过
 """
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+# 检查项名称含中文，Windows 控制台默认 GBK 会乱码，统一按 UTF-8 输出
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = Path(__file__).resolve().parent.parent
 MAIN = ROOT / "src/main/java"
 FAILED = []
+
+# 构建要求 JDK 17（build.gradle: toolchain.languageVersion = 17）
+REQUIRED_JDK = 17
+
+
+def _jdk_version(home: Path) -> int | None:
+    """读取 JDK 的 release 文件，返回主版本号；不是有效 JDK 时返回 None。"""
+    if not (home / "bin" / "javac").exists() and not (home / "bin" / "javac.exe").exists():
+        return None
+    release = home / "release"
+    if not release.is_file():
+        return None
+    match = re.search(r'JAVA_VERSION="(\d+)', release.read_text(encoding="utf-8", errors="ignore"))
+    return int(match.group(1)) if match else None
+
+
+def find_jdk() -> Path | None:
+    """按优先级探测 JDK 17：环境变量 → 常见安装目录。找不到返回 None。"""
+    candidates: list[Path] = []
+
+    # 1. 显式环境变量（JAVA_HOME 可能指向 bin，一并回退到父目录）
+    for var in ("TCDEX_JAVA_HOME", "JAVA_HOME_17_X64", "JAVA_HOME"):
+        value = os.environ.get(var)
+        if value:
+            home = Path(value)
+            candidates += [home, home.parent]
+
+    # 2. 常见安装根目录下的所有 JDK
+    roots = [
+        Path(r"C:\Program Files\Java"),
+        Path(r"C:\Program Files\Eclipse Adoptium"),
+        Path(r"C:\Program Files\Microsoft"),
+        Path(r"C:\Program Files\Zulu"),
+        Path(r"C:\Program Files\Amazon Corretto"),
+        Path("/usr/lib/jvm"),
+        Path("/Library/Java/JavaVirtualMachines"),
+        Path.home() / ".gradle" / "jdks",
+    ]
+    for root in roots:
+        if root.is_dir():
+            candidates += sorted(root.iterdir())
+
+    for home in candidates:
+        try:
+            if home.is_dir() and _jdk_version(home) == REQUIRED_JDK:
+                return home
+        except OSError:
+            continue
+    return None
 
 
 def check(name: str, ok: bool, detail: str = ""):
@@ -188,16 +243,22 @@ def main():
     check("JSON 加载后刷新动态池", "ElementManager.refreshDynamicElementPools()" in loader and "ElementShieldManager.refreshDynamicElementPools()" in loader)
 
     # 7. 编译
-    java_home = r"C:\Program Files\Java\jdk-17"
-    env = dict(__import__("os").environ)
-    env["JAVA_HOME"] = java_home
-    gradlew = ROOT / ("gradlew.bat" if __import__("os").name == "nt" else "gradlew")
-    proc = subprocess.run(
-        [str(gradlew), "compileJava", "--offline"],
-        cwd=ROOT, env=env, capture_output=True, text=True, timeout=300
-    )
-    compile_ok = proc.returncode == 0
-    check("compileJava --offline 通过", compile_ok, "" if compile_ok else proc.stdout[-1000:] + proc.stderr[-1000:])
+    java_home = find_jdk()
+    if java_home is None:
+        check(f"找到 JDK {REQUIRED_JDK}", False,
+              f"未探测到 JDK {REQUIRED_JDK}；请设置 TCDEX_JAVA_HOME 或 JAVA_HOME 指向 JDK {REQUIRED_JDK} 安装目录")
+        check("compileJava --offline 通过", False, f"缺少 JDK {REQUIRED_JDK}，跳过编译")
+    else:
+        check(f"找到 JDK {REQUIRED_JDK}", True, str(java_home))
+        env = dict(os.environ)
+        env["JAVA_HOME"] = str(java_home)
+        gradlew = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
+        proc = subprocess.run(
+            [str(gradlew), "compileJava", "--offline"],
+            cwd=ROOT, env=env, capture_output=True, text=True, errors="replace", timeout=300
+        )
+        compile_ok = proc.returncode == 0
+        check("compileJava --offline 通过", compile_ok, "" if compile_ok else proc.stdout[-1000:] + proc.stderr[-1000:])
 
     print()
     if FAILED:

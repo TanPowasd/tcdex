@@ -12,11 +12,20 @@ python tools/regression_check.py
 
 - `ElementType` 是否仅保留在兼容枚举文件中
 - 网络包是否全部使用字符串元素 id
-- 协议版本是否为 `4`
+- 协议版本是否为 `5`
 - `ElementalDamageSource` 是否接入
 - JSON / API 新建动态元素路径是否完整
+- 反应 / 连携 / 共鸣 / 精通树是否接入战斗系统
 - 动态元素是否刷新护盾/充能权重池
 - `compileJava --offline` 是否通过
+
+编译步骤需要 JDK 17（与 `build.gradle` 的 toolchain 一致）。脚本会自动探测：
+先读 `TCDEX_JAVA_HOME` / `JAVA_HOME_17_X64` / `JAVA_HOME`，再扫描常见安装目录。
+探测不到时会明确报错，此时手动指定即可：
+
+```bash
+TCDEX_JAVA_HOME="C:/Program Files/Java/jdk-17" python tools/regression_check.py
+```
 
 ## 手动运行时检查
 
