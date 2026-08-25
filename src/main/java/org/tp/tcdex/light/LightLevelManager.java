@@ -23,10 +23,10 @@ import org.tp.tcdex.api.IItemLightLevelProvider;
 import org.tp.tcdex.artifact.ArtifactManager;
 import org.tp.tcdex.api.TcdexTools;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * 命运2风格的光等系统。
@@ -35,6 +35,14 @@ import java.util.Map;
  * - 基础光等由材料阶级和强化等级自动计算。
  * - 可以通过“光之精华”灌注额外提升。
  * 怪物也拥有光等，战斗时根据玩家平均光等与怪物光等的差值修正伤害。
+ *
+ * <p><b>并发模型</b>：{@code reload*} 由 {@code Config.onLoad} 调用，可能来自 Forge 的
+ * 配置文件监视线程（{@code ConfigFileTypeHandler$ConfigWatcher}）；读侧（伤害结算、
+ * 怪物生成、HUD）在游戏线程。因此配置表都是<b>不可变快照 + volatile 换入</b>，
+ * 标量字段声明 volatile，提供器列表用 {@link CopyOnWriteArrayList}。
+ * 旧实现在共享 HashMap 上 {@code clear()} + {@code put}——重载与读取并发时
+ * 抛 {@code ConcurrentModificationException}，侥幸不崩时读到半空的表，
+ * 全服怪物光等静默塌回默认值。</p>
  */
 public final class LightLevelManager {
 
@@ -46,9 +54,9 @@ public final class LightLevelManager {
     public static final String MONSTER_BASE_LIGHT_TAG = "tcdex_monster_base_light";
 
     /** 默认怪物光等，可通过配置文件修改 */
-    private static int defaultMonsterLight = 20;
+    private static volatile int defaultMonsterLight = 20;
     /** 普通武器（非匠魂武器）统一光等 */
-    private static int nonTinkerWeaponLight = 20;
+    private static volatile int nonTinkerWeaponLight = 20;
 
     /** 基础光等最低值 */
     private static final int BASE_LIGHT_MIN = 1;
@@ -59,96 +67,101 @@ public final class LightLevelManager {
     /** 基础光等固定部分 */
     private static final int BASE_LIGHT_CONSTANT = 10;
     /** 怪物生成光等随机浮动范围（±值） */
-    private static int monsterSpawnRandomRange = 5;
+    private static volatile int monsterSpawnRandomRange = 5;
     /** 世界光等场：出生点附近基线 */
-    private static int worldBaseLight = 20;
+    private static volatile int worldBaseLight = 20;
     /** 地狱光等偏移 */
-    private static int netherLightOffset = 25;
+    private static volatile int netherLightOffset = 25;
     /** 末地光等偏移 */
-    private static int endLightOffset = 50;
+    private static volatile int endLightOffset = 50;
     /** 其他维度（其他 mod 添加的维度）默认光等偏移 */
-    private static int otherDimensionLightOffset = 30;
-    /** 维度光等偏移表：维度注册名 → 偏移（覆盖内置与默认，兼容其他 mod 维度） */
-    private static final Map<String, Integer> DIMENSION_LIGHT_OFFSETS = new HashMap<>();
-    /** 生物群系基础光等表：biome id → 基础光等（未配置时使用 worldBaseLight） */
-    private static final Map<String, Integer> BIOME_BASE_LIGHTS = new HashMap<>();
-    /** 生物群系距离梯度表：biome id → 每 1000 格增加的光等（未配置时使用 distanceGradientStep） */
-    private static final Map<String, Integer> BIOME_LIGHT_GRADIENTS = new HashMap<>();
+    private static volatile int otherDimensionLightOffset = 30;
+    /** 维度光等偏移表：维度注册名 → 偏移（覆盖内置与默认，兼容其他 mod 维度）；不可变快照 */
+    private static volatile Map<String, Integer> dimensionLightOffsets = Map.of();
+    /** 生物群系基础光等表：biome id → 基础光等（未配置时使用 worldBaseLight）；不可变快照 */
+    private static volatile Map<String, Integer> biomeBaseLights = Map.of();
+    /** 生物群系距离梯度表：biome id → 每 1000 格增加的光等（未配置时使用 distanceGradientStep）；不可变快照 */
+    private static volatile Map<String, Integer> biomeLightGradients = Map.of();
     /** 距离梯度：每 1000 格增加的光等 */
-    private static int distanceGradientStep = 3;
+    private static volatile int distanceGradientStep = 3;
     /** 距离梯度上限 */
-    private static int distanceGradientCap = 45;
+    private static volatile int distanceGradientCap = 45;
     /** 时间压力：每多少活跃天数（服务器运行天数）+1 光等 */
-    private static int daysPerTimeBonus = 5;
+    private static volatile int daysPerTimeBonus = 5;
     /** 时间压力上限 */
-    private static int maxTimeBonus = 30;
+    private static volatile int maxTimeBonus = 30;
     /** 时间压力蔓延起始距离（此距离内不受时间影响，出生点安全区） */
-    private static int timeSpreadStartDist = 2000;
+    private static volatile int timeSpreadStartDist = 2000;
     /** 时间压力蔓延完全生效距离 */
-    private static int timeSpreadEndDist = 10000;
+    private static volatile int timeSpreadEndDist = 10000;
     /** 输出伤害：每高 1 光等 +1%，最多 +20%（命运2：光等优势上限 +20） */
-    private static float dealtOverlevelStep = 0.01f;
-    private static float dealtOverlevelCap = 20.0f;
+    private static volatile float dealtOverlevelStep = 0.01f;
+    private static volatile float dealtOverlevelCap = 20.0f;
     /** 输出伤害：每低 1 光等 -2%，最低保留 2%（压光惩罚可压到只剩 2% 伤害） */
-    private static float dealtUnderlevelStep = 0.02f;
-    private static float dealtUnderlevelMin = 0.02f;
+    private static volatile float dealtUnderlevelStep = 0.02f;
+    private static volatile float dealtUnderlevelMin = 0.02f;
     /** 受到伤害：每低 1 光等 +4%，最多 +100%（2倍，命运2实测值） */
-    private static float takenUnderlevelStep = 0.04f;
-    private static float takenUnderlevelCap = 2.0f;
+    private static volatile float takenUnderlevelStep = 0.04f;
+    private static volatile float takenUnderlevelCap = 2.0f;
     /** 受到伤害：每高 1 光等 -1%，最低 80%（对应优势上限 +20） */
-    private static float takenOverlevelStep = 0.01f;
-    private static float takenOverlevelMin = 0.8f;
+    private static volatile float takenOverlevelStep = 0.01f;
+    private static volatile float takenOverlevelMin = 0.8f;
     /** 调试开关：开启后会在聊天框输出光等伤害计算信息 */
-    private static boolean debugEnabled = false;
+    private static volatile boolean debugEnabled = false;
     /** HUD 开关：开启后客户端屏幕显示光等信息 */
-    private static boolean hudEnabled = true;
+    private static volatile boolean hudEnabled = true;
 
-    /** 附属 mod 注册的自定义物品光等提供器 */
-    private static final List<IItemLightLevelProvider> ITEM_LIGHT_PROVIDERS = new ArrayList<>();
+    /** 附属 mod 注册的自定义物品光等提供器（注册与迭代跨线程，用 COW 列表） */
+    private static final List<IItemLightLevelProvider> ITEM_LIGHT_PROVIDERS = new CopyOnWriteArrayList<>();
     /** 附属 mod 注册的自定义实体光等提供器 */
-    private static final List<IEntityLightLevelProvider> ENTITY_LIGHT_PROVIDERS = new ArrayList<>();
+    private static final List<IEntityLightLevelProvider> ENTITY_LIGHT_PROVIDERS = new CopyOnWriteArrayList<>();
     /** 附属 mod 注册的自定义伤害修正提供器 */
-    private static final List<IDamageModifierProvider> DAMAGE_MODIFIER_PROVIDERS = new ArrayList<>();
+    private static final List<IDamageModifierProvider> DAMAGE_MODIFIER_PROVIDERS = new CopyOnWriteArrayList<>();
 
-    /** 内置的怪物基础光等表，key 为实体注册名 */
-    private static final Map<String, Integer> MONSTER_BASE_LIGHTS = new HashMap<>();
+    /** 内置的怪物基础光等表，key 为实体注册名（不可变；配置未覆盖前的初始快照） */
+    private static final Map<String, Integer> BUILTIN_MONSTER_BASE_LIGHTS = buildBuiltinMonsterLights();
 
-    static {
+    /** 当前生效的怪物基础光等表（不可变快照；{@link #reloadFromConfig} 整表换入） */
+    private static volatile Map<String, Integer> monsterBaseLights = BUILTIN_MONSTER_BASE_LIGHTS;
+
+    private static Map<String, Integer> buildBuiltinMonsterLights() {
+        Map<String, Integer> lights = new HashMap<>();
         // 普通怪物
-        MONSTER_BASE_LIGHTS.put("minecraft:zombie", 20);
-        MONSTER_BASE_LIGHTS.put("minecraft:husk", 25);
-        MONSTER_BASE_LIGHTS.put("minecraft:drowned", 25);
-        MONSTER_BASE_LIGHTS.put("minecraft:skeleton", 20);
-        MONSTER_BASE_LIGHTS.put("minecraft:stray", 25);
-        MONSTER_BASE_LIGHTS.put("minecraft:creeper", 25);
-        MONSTER_BASE_LIGHTS.put("minecraft:spider", 20);
-        MONSTER_BASE_LIGHTS.put("minecraft:cave_spider", 25);
-        MONSTER_BASE_LIGHTS.put("minecraft:slime", 15);
-        MONSTER_BASE_LIGHTS.put("minecraft:magma_cube", 30);
-        MONSTER_BASE_LIGHTS.put("minecraft:zombified_piglin", 30);
-        MONSTER_BASE_LIGHTS.put("minecraft:piglin", 30);
-        MONSTER_BASE_LIGHTS.put("minecraft:piglin_brute", 45);
-        MONSTER_BASE_LIGHTS.put("minecraft:hoglin", 35);
-        MONSTER_BASE_LIGHTS.put("minecraft:zoglin", 40);
-        MONSTER_BASE_LIGHTS.put("minecraft:enderman", 45);
-        MONSTER_BASE_LIGHTS.put("minecraft:endermite", 20);
-        MONSTER_BASE_LIGHTS.put("minecraft:silverfish", 15);
-        MONSTER_BASE_LIGHTS.put("minecraft:witch", 40);
-        MONSTER_BASE_LIGHTS.put("minecraft:phantom", 35);
-        MONSTER_BASE_LIGHTS.put("minecraft:shulker", 45);
-        MONSTER_BASE_LIGHTS.put("minecraft:vex", 35);
-        MONSTER_BASE_LIGHTS.put("minecraft:pillager", 35);
-        MONSTER_BASE_LIGHTS.put("minecraft:vindicator", 40);
-        MONSTER_BASE_LIGHTS.put("minecraft:evoker", 50);
-        MONSTER_BASE_LIGHTS.put("minecraft:ravager", 55);
+        lights.put("minecraft:zombie", 20);
+        lights.put("minecraft:husk", 25);
+        lights.put("minecraft:drowned", 25);
+        lights.put("minecraft:skeleton", 20);
+        lights.put("minecraft:stray", 25);
+        lights.put("minecraft:creeper", 25);
+        lights.put("minecraft:spider", 20);
+        lights.put("minecraft:cave_spider", 25);
+        lights.put("minecraft:slime", 15);
+        lights.put("minecraft:magma_cube", 30);
+        lights.put("minecraft:zombified_piglin", 30);
+        lights.put("minecraft:piglin", 30);
+        lights.put("minecraft:piglin_brute", 45);
+        lights.put("minecraft:hoglin", 35);
+        lights.put("minecraft:zoglin", 40);
+        lights.put("minecraft:enderman", 45);
+        lights.put("minecraft:endermite", 20);
+        lights.put("minecraft:silverfish", 15);
+        lights.put("minecraft:witch", 40);
+        lights.put("minecraft:phantom", 35);
+        lights.put("minecraft:shulker", 45);
+        lights.put("minecraft:vex", 35);
+        lights.put("minecraft:pillager", 35);
+        lights.put("minecraft:vindicator", 40);
+        lights.put("minecraft:evoker", 50);
+        lights.put("minecraft:ravager", 55);
         // 下界
-        MONSTER_BASE_LIGHTS.put("minecraft:blaze", 45);
-        MONSTER_BASE_LIGHTS.put("minecraft:ghast", 50);
-        MONSTER_BASE_LIGHTS.put("minecraft:wither_skeleton", 45);
+        lights.put("minecraft:blaze", 45);
+        lights.put("minecraft:ghast", 50);
+        lights.put("minecraft:wither_skeleton", 45);
         //  Boss
-        MONSTER_BASE_LIGHTS.put("minecraft:wither", 100);
-        MONSTER_BASE_LIGHTS.put("minecraft:ender_dragon", 120);
-        MONSTER_BASE_LIGHTS.put("minecraft:warden", 150);
+        lights.put("minecraft:wither", 100);
+        lights.put("minecraft:ender_dragon", 120);
+        lights.put("minecraft:warden", 150);
+        return Map.copyOf(lights);
     }
 
     /**
@@ -159,25 +172,7 @@ public final class LightLevelManager {
      */
     public static void reloadFromConfig(List<? extends String> entries, int defaultLight) {
         defaultMonsterLight = Math.max(1, defaultLight);
-        MONSTER_BASE_LIGHTS.clear();
-        for (String entry : entries) {
-            if (entry == null) {
-                continue;
-            }
-            String trimmed = entry.trim();
-            int eq = trimmed.indexOf('=');
-            if (eq <= 0 || eq == trimmed.length() - 1) {
-                continue;
-            }
-            String id = trimmed.substring(0, eq).trim();
-            String value = trimmed.substring(eq + 1).trim();
-            try {
-                int light = Integer.parseInt(value);
-                MONSTER_BASE_LIGHTS.put(id, Math.max(1, light));
-            } catch (NumberFormatException ignored) {
-                // 忽略无法解析的行
-            }
-        }
+        monsterBaseLights = parseIntTable(entries, 1);
     }
 
     /** 设置怪物生成光等随机浮动范围 */
@@ -233,7 +228,34 @@ public final class LightLevelManager {
      */
     public static void reloadDimensionConfig(List<? extends String> entries, int otherOffset) {
         otherDimensionLightOffset = Math.max(0, otherOffset);
-        DIMENSION_LIGHT_OFFSETS.clear();
+        dimensionLightOffsets = parseIntTable(entries, 0);
+    }
+
+    /**
+     * 从 Forge 配置重新加载生物群系光等表。
+     *
+     * @param baseEntries     格式为 "biome_id=基础光等"，如 "minecraft:desert=35"
+     * @param gradientEntries 格式为 "biome_id=每千格增加光等"，如 "minecraft:desert=6"
+     */
+    public static void reloadBiomeConfig(List<? extends String> baseEntries, List<? extends String> gradientEntries) {
+        biomeBaseLights = parseIntTable(baseEntries, 1);
+        biomeLightGradients = parseIntTable(gradientEntries, 0);
+    }
+
+    /**
+     * 解析 "id=整数" 配置表为不可变快照。
+     *
+     * <p>三张光等表此前各写一份逐字符解析（{@code clear()} 后就地 {@code put}），
+     * 除了钳制下限外逐行相同；合并为一处，同时把「就地改共享表」换成「快照换入」。</p>
+     *
+     * @param entries  配置行
+     * @param minValue 数值下限（光等 ≥ 1，偏移/梯度 ≥ 0）
+     */
+    private static Map<String, Integer> parseIntTable(List<? extends String> entries, int minValue) {
+        if (entries == null) {
+            return Map.of();
+        }
+        Map<String, Integer> table = new HashMap<>();
         for (String entry : entries) {
             if (entry == null) {
                 continue;
@@ -246,61 +268,12 @@ public final class LightLevelManager {
             String id = trimmed.substring(0, eq).trim();
             String value = trimmed.substring(eq + 1).trim();
             try {
-                DIMENSION_LIGHT_OFFSETS.put(id, Math.max(0, Integer.parseInt(value)));
+                table.put(id, Math.max(minValue, Integer.parseInt(value)));
             } catch (NumberFormatException ignored) {
                 // 忽略无法解析的行
             }
         }
-    }
-
-    /**
-     * 从 Forge 配置重新加载生物群系光等表。
-     *
-     * @param baseEntries     格式为 "biome_id=基础光等"，如 "minecraft:desert=35"
-     * @param gradientEntries 格式为 "biome_id=每千格增加光等"，如 "minecraft:desert=6"
-     */
-    public static void reloadBiomeConfig(List<? extends String> baseEntries, List<? extends String> gradientEntries) {
-        BIOME_BASE_LIGHTS.clear();
-        if (baseEntries != null) {
-            for (String entry : baseEntries) {
-                if (entry == null) {
-                    continue;
-                }
-                String trimmed = entry.trim();
-                int eq = trimmed.indexOf('=');
-                if (eq <= 0 || eq == trimmed.length() - 1) {
-                    continue;
-                }
-                String id = trimmed.substring(0, eq).trim();
-                String value = trimmed.substring(eq + 1).trim();
-                try {
-                    BIOME_BASE_LIGHTS.put(id, Math.max(1, Integer.parseInt(value)));
-                } catch (NumberFormatException ignored) {
-                    // 忽略无法解析的行
-                }
-            }
-        }
-
-        BIOME_LIGHT_GRADIENTS.clear();
-        if (gradientEntries != null) {
-            for (String entry : gradientEntries) {
-                if (entry == null) {
-                    continue;
-                }
-                String trimmed = entry.trim();
-                int eq = trimmed.indexOf('=');
-                if (eq <= 0 || eq == trimmed.length() - 1) {
-                    continue;
-                }
-                String id = trimmed.substring(0, eq).trim();
-                String value = trimmed.substring(eq + 1).trim();
-                try {
-                    BIOME_LIGHT_GRADIENTS.put(id, Math.max(0, Integer.parseInt(value)));
-                } catch (NumberFormatException ignored) {
-                    // 忽略无法解析的行
-                }
-            }
-        }
+        return table;
     }
 
     /** 注册自定义物品光等提供器 */
@@ -570,7 +543,7 @@ public final class LightLevelManager {
      */
     public static int getDimensionLightOffset(Level level) {
         ResourceKey<Level> dimension = level.dimension();
-        Integer configured = DIMENSION_LIGHT_OFFSETS.get(dimension.location().toString());
+        Integer configured = dimensionLightOffsets.get(dimension.location().toString());
         if (configured != null) {
             return configured;
         }
@@ -598,7 +571,7 @@ public final class LightLevelManager {
     public static int getBiomeBaseLight(Level level, BlockPos pos) {
         String biome = getBiomeId(level, pos);
         if (biome != null) {
-            Integer value = BIOME_BASE_LIGHTS.get(biome);
+            Integer value = biomeBaseLights.get(biome);
             if (value != null) {
                 return Math.max(1, value);
             }
@@ -610,7 +583,7 @@ public final class LightLevelManager {
     public static int getBiomeDistanceGradientStep(Level level, BlockPos pos) {
         String biome = getBiomeId(level, pos);
         if (biome != null) {
-            Integer value = BIOME_LIGHT_GRADIENTS.get(biome);
+            Integer value = biomeLightGradients.get(biome);
             if (value != null) {
                 return Math.max(0, value);
             }
@@ -654,7 +627,7 @@ public final class LightLevelManager {
      */
     public static int rollMonsterSpawnLight(Level level, BlockPos pos, LivingEntity entity) {
         ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
-        Integer override = key != null ? MONSTER_BASE_LIGHTS.get(key.toString()) : null;
+        Integer override = key != null ? monsterBaseLights.get(key.toString()) : null;
         int base = override != null ? override : Math.round(getBaseWorldLight(level, pos) * getCreatureMultiplier(entity));
         int roll = monsterSpawnRandomRange <= 0 ? 0 : level.random.nextInt(monsterSpawnRandomRange * 2 + 1) - monsterSpawnRandomRange;
         return Math.max(1, base + roll);
@@ -730,7 +703,7 @@ public final class LightLevelManager {
     public static int getDefaultMonsterBaseLight(LivingEntity entity) {
         ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
         if (key != null) {
-            Integer value = MONSTER_BASE_LIGHTS.get(key.toString());
+            Integer value = monsterBaseLights.get(key.toString());
             if (value != null) {
                 return value;
             }

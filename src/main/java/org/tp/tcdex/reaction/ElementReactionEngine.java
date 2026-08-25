@@ -60,8 +60,8 @@ public final class ElementReactionEngine {
     /** 反应链硬上限（防止自定义反应互相连锁失控） */
     private static final int MAX_CHAIN_DEPTH = 8;
 
-    /** 元素反应总开关（配置 elementReactionsEnabled） */
-    private static boolean enabled = true;
+    /** 元素反应总开关（配置 elementReactionsEnabled）——配置线程写、游戏线程读 */
+    private static volatile boolean enabled = true;
 
     private ElementReactionEngine() {
     }

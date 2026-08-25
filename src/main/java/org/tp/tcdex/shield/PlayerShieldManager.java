@@ -6,10 +6,10 @@ import net.minecraft.world.item.ItemStack;
 import org.tp.tcdex.api.TcdexTools;
 import org.tp.tcdex.artifact.ArtifactManager;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 玩家脱战自动回复护盾（命运2 风格）。
@@ -28,18 +28,23 @@ public final class PlayerShieldManager {
     public static final String LAST_ATTACK_TAG = "tcdex_player_last_attack";
 
     /** 护盾系统开关 */
-    private static boolean enabled = true;
+    private static volatile boolean enabled = true;
     /** 护盾上限 = 最大生命 × 比例 */
-    private static float shieldRatio = 1.0f;
+    private static volatile float shieldRatio = 1.0f;
     /** 脱战延迟（tick） */
-    private static int regenDelayTicks = 100;
+    private static volatile int regenDelayTicks = 100;
     /** 脱战后每 tick 回复量 */
-    private static float regenRate = 0.4f;
+    private static volatile float regenRate = 0.4f;
     /** 元素状态干扰：玩家带元素状态时回复速率系数（1.0 = 无影响；配置 playerShieldElementFactor） */
-    private static float elementRegenFactor = 0.8f;
+    private static volatile float elementRegenFactor = 0.8f;
 
-    /** 回复速率缓存：玩家 UUID → 本次恢复会话的回复速率（会话开始时计算一次，避免每 tick 遍历装备词条） */
-    private static final Map<UUID, Float> REGEN_RATE_CACHE = new HashMap<>();
+    /**
+     * 回复速率缓存：玩家 UUID → 本次恢复会话的回复速率（会话开始时计算一次，避免每 tick 遍历装备词条）。
+     *
+     * <p>{@link ConcurrentHashMap}：{@link #clearCaches} 由配置/服务端停止路径调用，
+     * 与游戏线程的 {@link #tickRegen} 并发；普通 HashMap 在此会撞上扩容读到错误桶。</p>
+     */
+    private static final Map<UUID, Float> REGEN_RATE_CACHE = new ConcurrentHashMap<>();
 
     private PlayerShieldManager() {
     }

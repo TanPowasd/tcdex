@@ -438,30 +438,51 @@ public class Config {
 
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
-    public static boolean playerShieldHud;
-    public static int playerShieldHudXOffset;
-    public static int playerShieldHudYOffset;
-    public static boolean playerBuffHud;
-    public static int playerBuffHudXOffset;
-    public static int playerBuffHudYOffset;
-    public static boolean playerBuffHudImmersive;
-    public static boolean monsterShieldHud;
-    public static boolean monsterAuraHud;
-    public static boolean monsterBreakHud;
-    public static boolean elementEnergyHud;
+    /**
+     * HUD 开关与偏移（客户端渲染线程每帧读取，配置线程写入 → 声明 volatile）。
+     */
+    public static volatile boolean playerShieldHud;
+    public static volatile int playerShieldHudXOffset;
+    public static volatile int playerShieldHudYOffset;
+    public static volatile boolean playerBuffHud;
+    public static volatile int playerBuffHudXOffset;
+    public static volatile int playerBuffHudYOffset;
+    public static volatile boolean playerBuffHudImmersive;
+    public static volatile boolean monsterShieldHud;
+    public static volatile boolean monsterAuraHud;
+    public static volatile boolean monsterBreakHud;
+    public static volatile boolean elementEnergyHud;
     /** 原命连携时间轴 HUD 开关（v2） */
-    public static boolean chainTimelineHud;
+    public static volatile boolean chainTimelineHud;
     /** 原命连携中央弹字 HUD 开关（v2.2） */
-    public static boolean chainTitleHud;
+    public static volatile boolean chainTitleHud;
     /** 原命连携世界浮动文字 HUD 开关（v2.2） */
-    public static boolean chainWorldTextHud;
+    public static volatile boolean chainWorldTextHud;
     /** 原命连携时间轴 HUD 垂直偏移（v2.1） */
-    public static int chainHudYOffset;
+    public static volatile int chainHudYOffset;
     /** 原命连携极简 HUD：平时隐藏，注意力事件时淡入（v2.2） */
-    public static boolean chainHudMinimal;
+    public static volatile boolean chainHudMinimal;
 
+    /**
+     * 配置回灌入口。
+     *
+     * <p><b>调用线程</b>：本方法<b>不是</b>只在主线程跑。Forge 为每个配置文件注册了一个
+     * night-config {@code FileWatcher} 线程（{@code ConfigFileTypeHandler$ConfigWatcher}），
+     * 玩家在游戏中保存 {@code tcdex-common.toml} 时，该线程会重新读文件并
+     * 直接 {@code fireEvent} —— 于是本方法与游戏线程的读取并发执行。
+     * 更隐蔽的一次：加载阶段 {@code ConfigTracker.loadConfigs} 先 {@code fireEvent}
+     * 再 {@code save()}，而 {@code save()} 命中自己的文件监视 → 同一个 {@code onLoad}
+     * 可能在两个线程上几乎同时跑第二遍。</p>
+     *
+     * <p>因此：① 各 Manager 的配置表一律「本地构建 + volatile 整表换入」，
+     * 绝不在共享可变集合上 {@code clear()} 后重填（那正是崩在
+     * {@code ElementResistanceManager.reload} 的 {@code ConcurrentModificationException}
+     * 的成因：一个线程 {@code clear()} 改了 modCount，另一个线程的
+     * {@code computeIfAbsent} 立刻检测到并抛出）；② 本方法整体
+     * {@code synchronized}，保证两次并发重载不会交错成「一半新值一半旧值」的混合状态。</p>
+     */
     @SubscribeEvent
-    static void onLoad(final ModConfigEvent event) {
+    static synchronized void onLoad(final ModConfigEvent event) {
         LightLevelManager.reloadFromConfig(MONSTER_BASE_LIGHTS.get(), DEFAULT_MONSTER_LIGHT.get());
         LightLevelManager.setMonsterSpawnRandomRange(MONSTER_SPAWN_RANDOM_RANGE.get());
         LightLevelManager.reloadWorldLightConfig(

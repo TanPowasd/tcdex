@@ -66,41 +66,43 @@ public final class ChainManager {
     public static final float OVERFLOW_FULL_THRESHOLD = GROUP_OVERFLOW_CAP;
 
     // ===== v2 风险回报：链龄曲线（时机倍率；默认值，可被 Config 覆盖） =====
+    // 全部 volatile：reloadFromConfig 可能由 Forge 配置文件监视线程调用
+    // （见 Config.onLoad 的线程说明），而引爆结算在服务端游戏线程读取。
     /** 成长期结束：链刚成型，收益略低，鼓励稍作等待 */
-    public static int MOMENTUM_GROWTH_END = 80;
+    public static volatile int MOMENTUM_GROWTH_END = 80;
     /** 成熟期结束：最佳引爆窗口终点，此后进入衰退 */
-    public static int MOMENTUM_MATURITY_END = 200;
+    public static volatile int MOMENTUM_MATURITY_END = 200;
     /** 成长期倍率（刚攒就放） */
-    public static float MOMENTUM_GROWTH_MULT = 0.85f;
+    public static volatile float MOMENTUM_GROWTH_MULT = 0.85f;
     /** 成熟期峰值倍率（最佳窗口） */
-    public static float MOMENTUM_PEAK_MULT = 1.30f;
+    public static volatile float MOMENTUM_PEAK_MULT = 1.30f;
     /** 衰退期终点倍率（快烂在手里） */
-    public static float MOMENTUM_DECAY_MIN_MULT = 0.70f;
+    public static volatile float MOMENTUM_DECAY_MIN_MULT = 0.70f;
 
     /** 单条目贡献上限：同一元素反复攻击不能无限堆高引爆伤害 */
-    public static float CONTRIBUTION_PER_ENTRY_CAP = 24.0f;
+    public static volatile float CONTRIBUTION_PER_ENTRY_CAP = 24.0f;
 
     // ===== v2 档位倍率 =====
     /** 连携引爆 I（1–3 元素） */
     public static final float TIER_1_MULT = 1.0f;
     /** 元素风暴 II（4–5 元素） */
-    public static float TIER_2_MULT = 1.35f;
+    public static volatile float TIER_2_MULT = 1.35f;
     /** 原命崩解 III（6+ 元素） */
-    public static float TIER_3_MULT = 1.8f;
+    public static volatile float TIER_3_MULT = 1.8f;
 
     // ===== v2 升格（群体溢出满槽强化下一次引爆） =====
     /** 升格额外伤害倍率 */
-    public static float UPGRADED_DAMAGE_MULT = 1.25f;
+    public static volatile float UPGRADED_DAMAGE_MULT = 1.25f;
     /** 升格半径加成 */
-    public static float UPGRADED_RADIUS_BONUS = 2.0f;
+    public static volatile float UPGRADED_RADIUS_BONUS = 2.0f;
     /** 升格领域（风暴/裂隙）时长缩放 */
-    public static float UPGRADED_AREA_SCALE = 1.5f;
+    public static volatile float UPGRADED_AREA_SCALE = 1.5f;
 
     /** 群体连携扫描节流间隔（tick）：高频攻击不再每次都做 AABB 扫描 */
-    public static int GROUP_SCAN_INTERVAL = 10;
+    public static volatile int GROUP_SCAN_INTERVAL = 10;
 
     /** 脱战自动溃散：无任何元素行为持续该时间后清空主链/焦点链 */
-    public static int OUT_OF_COMBAT_CLEAR_TICKS = 200;
+    public static volatile int OUT_OF_COMBAT_CLEAR_TICKS = 200;
 
     /** 终结技最大发动距离（格）的平方 */
     private static final float FINISHER_MAX_REACH_SQR = 16.0f * 16.0f;

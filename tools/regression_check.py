@@ -313,10 +313,53 @@ def check_performance() -> None:
 
 def check_config_and_data() -> None:
     """配置钳制与数据文件完整性。"""
+    # ===== 配置重载的线程安全 =====
+    # 破坏它会发生什么：Forge 为每个配置文件挂了一个 night-config FileWatcher 线程
+    # （ConfigFileTypeHandler$ConfigWatcher），保存 toml 时它直接 fireEvent；
+    # 加载阶段 ConfigTracker.loadConfigs 也是「先 fireEvent 再 save()」，save 又命中监视。
+    # 于是 Config.onLoad 与游戏线程并发。若 Manager 在共享 HashMap 上 clear() 后重填，
+    # 另一线程的 computeIfAbsent/迭代立刻抛 ConcurrentModificationException
+    # （实测崩在 ElementResistanceManager.reload，卡在 mod 加载界面进不去游戏），
+    # 侥幸不崩时读到半空的表 —— 全部抗性/光等/权重静默塌回默认值。
+    config = read("Config.java")
+    check("Config.onLoad 串行化", "static synchronized void onLoad(" in config)
+    check("HUD 配置字段 volatile", "public static volatile boolean playerShieldHud" in config)
+
+    for name, rel, field in [
+        ("元素抗性表", "element/ElementResistanceManager.java", "volatile Map<String, Map<Element, Float>> resistances"),
+        ("破盾效率表", "element/ElementShieldManager.java", "volatile Map<String, Map<String, Float>> shieldEfficiencyTable"),
+        ("护盾权重表", "element/ElementShieldManager.java", "volatile Map<Element, Integer> shieldWeights"),
+        ("充能权重表", "element/ElementManager.java", "volatile Map<Element, Integer> elementWeights"),
+        ("怪物光等表", "light/LightLevelManager.java", "volatile Map<String, Integer> monsterBaseLights"),
+    ]:
+        text = code(rel)
+        check(f"{name}为 volatile 快照", field in text)
+
+    # 快照换入的判据：重载路径里不允许出现「共享表 clear()」
+    for name, rel in [("元素抗性", "element/ElementResistanceManager.java"),
+                      ("元素护盾", "element/ElementShieldManager.java"),
+                      ("元素充能", "element/ElementManager.java"),
+                      ("光等", "light/LightLevelManager.java")]:
+        text = code(rel)
+        check(f"{name}重载不就地 clear 共享表", ".clear()" not in text)
+
+    # 元素注册表：注册发生在 Forge 并行 mod 初始化阶段，与读侧遍历并发
+    registry = code("element/ElementRegistry.java")
+    check("元素注册表用并发容器",
+          "new ConcurrentHashMap<>()" in registry and "new HashMap<>()" not in registry)
+    # 提供器列表：附属 mod 注册 × 游戏线程迭代
+    for name, rel in [("光等提供器", "light/LightLevelManager.java"),
+                      ("护盾提供器", "element/ElementShieldManager.java")]:
+        check(f"{name}列表用 COW 容器", "CopyOnWriteArrayList" in code(rel))
+
     # maturityEnd 越过链寿命会让衰退期分母 ≤ 0 → NaN 倍率（伤害被静默丢弃）
     chain = read("chain/ChainManager.java")
     check("时机阶段配置受链寿命钳制",
           "CHAIN_LIFETIME_TICKS - 20" in chain and "Math.max(1, CHAIN_LIFETIME_TICKS - MOMENTUM_MATURITY_END)" in chain)
+    # 连携数值由配置线程写、游戏线程读
+    check("连携配置数值 volatile",
+          "public static volatile int MOMENTUM_GROWTH_END" in chain
+          and "public static volatile float TIER_2_MULT" in chain)
     # 引爆伤害不得再被元素数量除（与档位倍率设计意图相反）
     check("引爆伤害不再被元素数量除",
           "totalDamage / elements.size()" not in code("chain/ChainManager.java"))

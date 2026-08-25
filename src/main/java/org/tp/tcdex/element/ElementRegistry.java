@@ -7,22 +7,27 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * TCDEX 元素注册中心：元素身份（{@link Element}）与元素定义（{@link ElementDefinition}）的唯一来源。
  *
  * <p>身份表按 id 建哈希索引，{@link #getElement(String)} 为 O(1)——它处在网络包解码、
  * NBT 读取与 HUD 渲染的热路径上。</p>
+ *
+ * <p><b>并发模型</b>：注册发生在（Forge <b>并行</b>执行的）mod 初始化阶段与 JSON 加载，
+ * 而 {@link #allElements()} / {@link #get} 在游戏线程与配置重载线程被读取。两张表都用
+ * {@link ConcurrentHashMap}——普通 HashMap 在「一边注册一边遍历」时会抛
+ * {@code ConcurrentModificationException}，或让读侧撞上扩容读到 null。</p>
  */
 public final class ElementRegistry {
 
-    private static final Map<Element, ElementDefinition> DEFINITIONS = new HashMap<>();
+    private static final Map<Element, ElementDefinition> DEFINITIONS = new ConcurrentHashMap<>();
 
     /** 动态元素身份注册表（唯一身份源；id → Element） */
-    private static final Map<String, Element> ELEMENTS = new HashMap<>();
+    private static final Map<String, Element> ELEMENTS = new ConcurrentHashMap<>();
 
     static {
         registerDefaultElements();

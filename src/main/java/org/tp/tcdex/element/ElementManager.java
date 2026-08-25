@@ -27,13 +27,21 @@ public final class ElementManager {
     /**
      * 元素充能随机权重（运行时权重表；资格来自注册表定义的 chargeable 标志，
      * 权重可经 config 的 elementWeight* 调整）。
+     *
+     * <p><b>不可变快照 + volatile 换入</b>：{@link #reloadElementWeights} 由
+     * {@code Config.onLoad} 调用（可能来自 Forge 配置监视线程），而
+     * {@link #rollElement} 在游戏线程迭代该表。旧实现直接 {@code clear()} + {@code putAll}
+     * 改一张共享 HashMap——重载与随机撞车时 {@code weightedRoll} 迭代 entrySet 抛
+     * {@code ConcurrentModificationException}，或看到清空后的半张表（权重全 0 → 退化为等概率）。</p>
      */
-    private static final Map<Element, Integer> ELEMENT_WEIGHTS = new HashMap<>();
+    private static volatile Map<Element, Integer> elementWeights = buildDefaultWeights();
 
-    static {
+    private static Map<Element, Integer> buildDefaultWeights() {
+        Map<Element, Integer> weights = new HashMap<>();
         for (Element type : ElementRegistry.allElements()) {
-            ELEMENT_WEIGHTS.put(type, canBeCharged(type) ? 1 : 0);
+            weights.put(type, canBeCharged(type) ? 1 : 0);
         }
+        return Map.copyOf(weights);
     }
 
     /**
@@ -49,8 +57,8 @@ public final class ElementManager {
         return definition != null && definition.isChargeable();
     }
 
-    /** 元素附着量自然衰减速度（每 tick 减少量；默认 0.01） */
-    private static float auraDecayPerTick = 0.01f;
+    /** 元素附着量自然衰减速度（每 tick 减少量；默认 0.01）——配置线程写、游戏线程读 */
+    private static volatile float auraDecayPerTick = 0.01f;
 
     private ElementManager() {
     }
@@ -186,44 +194,49 @@ public final class ElementManager {
     // ===== 元素充能随机权重 =====
 
     public static void reloadElementWeights(Map<Element, Integer> weights) {
-        ELEMENT_WEIGHTS.clear();
-        if (weights != null && !weights.isEmpty()) {
-            ELEMENT_WEIGHTS.putAll(weights);
+        Map<Element, Integer> next = new HashMap<>();
+        if (weights != null) {
+            next.putAll(weights);
         }
         for (Element type : ElementRegistry.allElements()) {
             if (!canBeCharged(type)) {
-                ELEMENT_WEIGHTS.put(type, 0); // 硬排除：即使配置/API 传入也强制为 0
+                next.put(type, 0); // 硬排除：即使配置/API 传入也强制为 0
             } else {
-                ELEMENT_WEIGHTS.putIfAbsent(type, 1);
+                next.putIfAbsent(type, 1);
             }
         }
+        elementWeights = Map.copyOf(next);
     }
 
     public static void setElementWeight(Element element, int weight) {
         if (element == null) {
             return;
         }
+        Map<Element, Integer> next = new HashMap<>(elementWeights);
         // 月/水/棱镜不可通过充能获得：权重恒为 0
-        ELEMENT_WEIGHTS.put(element, canBeCharged(element) ? Math.max(0, weight) : 0);
+        next.put(element, canBeCharged(element) ? Math.max(0, weight) : 0);
+        elementWeights = Map.copyOf(next);
     }
 
     public static Map<Element, Integer> getElementWeights() {
-        return new HashMap<>(ELEMENT_WEIGHTS);
+        return new HashMap<>(elementWeights);
     }
 
     public static Element rollElement(net.minecraft.util.RandomSource random) {
-        return ElementWeightHelper.weightedRoll(random, ELEMENT_WEIGHTS);
+        return ElementWeightHelper.weightedRoll(random, elementWeights);
     }
 
     /** 新动态元素注册后刷新运行时不重复权重表（JSON/API 新建元素调用） */
     public static void refreshDynamicElementPools() {
+        Map<Element, Integer> next = new HashMap<>(elementWeights);
         for (Element type : ElementRegistry.allElements()) {
             if (!canBeCharged(type)) {
-                ELEMENT_WEIGHTS.put(type, 0);
+                next.put(type, 0);
             } else {
-                ELEMENT_WEIGHTS.putIfAbsent(type, 1);
+                next.putIfAbsent(type, 1);
             }
         }
+        elementWeights = Map.copyOf(next);
     }
 
     // ===== 通用 =====
