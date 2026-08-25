@@ -3,10 +3,9 @@ package org.tp.tcdex.shield;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import org.tp.tcdex.api.TcdexTools;
 import org.tp.tcdex.artifact.ArtifactManager;
-import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -146,42 +145,34 @@ public final class PlayerShieldManager {
                 ? 1.0f : elementRegenFactor;
     }
 
+    /** 清除某玩家的回复速率缓存（登出/换维度/死亡时调用，避免跨生命沿用旧装备算出的速率） */
+    public static void clearCache(UUID playerId) {
+        REGEN_RATE_CACHE.remove(playerId);
+    }
+
+    /** 清空全部回复速率缓存（服务端停止；静态表不随存档卸载而失效） */
+    public static void clearCaches() {
+        REGEN_RATE_CACHE.clear();
+    }
+
     // ===== PLAYER_SHIELD hook 派发 =====
 
     /** 玩家护盾吸收量调整：通过 Tinkers 桥接层派发 */
     private static float dispatchModifyAbsorbed(Player player, float damageAmount, float absorbed) {
-        if (TinkersBridgeHolder.isAvailable()) {
-            return TinkersBridgeHolder.get().modifyAbsorbed(player, damageAmount, absorbed);
-        }
-        return absorbed;
+        return TcdexTools.isAvailable()
+                ? TcdexTools.bridge().modifyAbsorbed(player, damageAmount, absorbed)
+                : absorbed;
     }
 
     /** 玩家护盾回复速率调整：通过 Tinkers 桥接层派发 */
     private static float dispatchModifyRegenRate(Player player, float rate) {
-        if (TinkersBridgeHolder.isAvailable()) {
-            return TinkersBridgeHolder.get().modifyRegenRate(player, rate);
-        }
-        return rate;
+        return TcdexTools.isAvailable()
+                ? TcdexTools.bridge().modifyRegenRate(player, rate)
+                : rate;
     }
 
-    /** 玩家全部匠魂装备/手持工具（护甲 4 槽 + 主手 + 副手，跳过非匠魂/损坏） */
+    /** 玩家全部匠魂装备/手持工具（护甲 4 槽 + 主手 + 副手，跳过非匠魂） */
     public static List<ItemStack> getModifiableTools(Player player) {
-        List<ItemStack> tools = new ArrayList<>();
-        if (!TinkersBridgeHolder.isAvailable()) {
-            return tools;
-        }
-        var bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(
-                player.getMainHandItem(),
-                player.getOffhandItem(),
-                player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD),
-                player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST),
-                player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.LEGS),
-                player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.FEET))) {
-            if (bridge.isTinkersTool(stack)) {
-                tools.add(stack);
-            }
-        }
-        return tools;
+        return TcdexTools.allEquipped(player);
     }
 }

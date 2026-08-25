@@ -13,16 +13,16 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderGuiEvent;
 import net.minecraftforge.client.event.RenderNameTagEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Config;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.element.Element;
+import org.tp.tcdex.element.ElementManager;
 
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
-import org.tp.tcdex.element.ElementManager;
 
 /**
  * 怪物护盾 HUD（命运2 风格）：
@@ -122,15 +122,24 @@ public class MonsterShieldHud {
         // 护盾条：背景 + 元素色填充
         graphics.fill(x - 1, y - 1, x + barWidth + 1, y + barHeight + 1, 0xAA000000);
         graphics.fill(x, y, x + (int) (barWidth * ratio), y + barHeight, element.getColor());
+    }
 
-        // 惰性清理：移除已不存在的实体缓存（每帧遍历，缓存通常很小）
-        if (living.level().getEntity(living.getId()) == null) {
-            SHIELD_CACHE.remove(living.getId());
+    /** 惰性清理：移除已不存在的实体缓存（每客户端 tick 一次，缓存通常很小） */
+    @SubscribeEvent
+    public static void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
         }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            SHIELD_CACHE.clear();
+            return;
+        }
+        SHIELD_CACHE.keySet().removeIf(id -> mc.level.getEntity(id) == null);
     }
 
     /** 按缓存 id 解析元素 */
     private static Element elementById(String id) {
-        return id == null || id.isEmpty() ? null : org.tp.tcdex.element.ElementManager.parseElement(id);
+        return ElementManager.parseElement(id);
     }
 }

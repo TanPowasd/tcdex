@@ -11,10 +11,15 @@ import org.tp.tcdex.element.Elements;
 /**
  * TCDEX 元素反应注册中心。
  *
- * <p>按玩家提供的新反应表注册；支持二元反应和带催化剂的三元反应。</p>
+ * <p>支持二元反应（自动注册反向）与带催化剂的三元反应（只注册指定方向）。
+ * 查询以「附着元素 → 触发元素」为键。</p>
+ *
+ * <p><b>覆盖度</b>：10 个参与反应的元素共 45 个无序组合全部有定义；
+ * 加上反向自动注册与月系二元回落，任意触发顺序都能找到反应。</p>
  */
 public final class ElementReactionRegistry {
 
+    /** 附着元素 → （触发元素 → 反应） */
     private static final Map<Element, Map<Element, ElementReaction>> REACTIONS = new HashMap<>();
 
     static {
@@ -24,21 +29,41 @@ public final class ElementReactionRegistry {
     private ElementReactionRegistry() {
     }
 
-    /** 注册一条反应；二元反应自动注册反向，三元反应只注册指定方向 */
+    /**
+     * 注册一条反应；二元反应自动注册反向，三元反应（带催化剂）与 {@code oneWay} 只注册指定方向。
+     *
+     * <p><b>反向反应保留全部增强字段</b>：旧实现用一个 14 参数的旧构造器生成反向，
+     * {@code minAura}、{@code consumeTrigger}、{@code requirePlayerSource}、
+     * {@code catalystCost}、{@code chainDepth} 五个字段全部丢成默认值——
+     * 于是「要求最低附着 0.5」「要求玩家来源」这类限制在反向方向上凭空消失。</p>
+     */
     public static void register(ElementReaction reaction) {
         if (reaction == null || reaction.getAuraElement() == null || reaction.getTriggerElement() == null) {
             return;
         }
         registerDirection(reaction);
-        if (reaction.getCatalystElement() == null && !reaction.isOneWay()
-                && !reaction.getAuraElement().equals(reaction.getTriggerElement())) {
-            registerDirection(new ElementReaction(
-                    reaction.getTriggerElement(), reaction.getAuraElement(), null,
-                    reaction.getType(), reaction.getAuraCost(), reaction.getCooldownTicks(),
-                    reaction.getDuration(), reaction.getRadius(), reaction.getIntensity(), reaction.getDamage(),
-                    reaction.getApplyElement(), reaction.getApplyStacks(), reaction.getApplyDuration(),
-                    reaction.getPriority()));
+        if (shouldRegisterReverse(reaction)) {
+            registerDirection(reverseOf(reaction));
         }
+    }
+
+    /** 是否需要自动注册反向：无催化剂、非单向、且两侧元素不同 */
+    private static boolean shouldRegisterReverse(ElementReaction reaction) {
+        return reaction.getCatalystElements().isEmpty()
+                && !reaction.isOneWay()
+                && !reaction.getAuraElement().equals(reaction.getTriggerElement());
+    }
+
+    /** 生成方向互换、其余字段完全一致的反向反应 */
+    private static ElementReaction reverseOf(ElementReaction reaction) {
+        return new ElementReaction(
+                reaction.getTriggerElement(), reaction.getAuraElement(), null, reaction.getType(),
+                reaction.getAuraCost(), reaction.getCooldownTicks(), reaction.getDuration(),
+                reaction.getRadius(), reaction.getIntensity(), reaction.getDamage(),
+                reaction.getApplyElement(), reaction.getApplyStacks(), reaction.getApplyDuration(),
+                reaction.getPriority(), reaction.getMinAura(), reaction.isConsumeTrigger(),
+                reaction.isRequirePlayerSource(), reaction.getCatalystCost(), reaction.getChainDepth(),
+                true); // 反向本身标记为单向，避免注销时递归处理
     }
 
     private static void registerDirection(ElementReaction reaction) {
@@ -47,6 +72,7 @@ public final class ElementReactionRegistry {
     }
 
     /** 查找目标已有元素 aura 被 trigger 触发时的反应；没有返回 null */
+    @javax.annotation.Nullable
     public static ElementReaction find(Element aura, Element trigger) {
         if (aura == null || trigger == null) {
             return null;
@@ -58,8 +84,8 @@ public final class ElementReactionRegistry {
     /**
      * 取消注册一条反应。
      *
-     * <p>二进制反应会连同自动注册的反向一起移除；三元反应只移除指定方向。
-     * 返回被移除的反应定义，用于调用方同步清理模块。</p>
+     * <p>二元反应连同自动注册的反向一起移除；三元/单向反应只移除指定方向。
+     * 返回被移除的反应定义，供调用方同步清理模块。</p>
      */
     @javax.annotation.Nullable
     public static ElementReaction unregister(Element aura, Element trigger) {
@@ -71,8 +97,11 @@ public final class ElementReactionRegistry {
             return null;
         }
         removeDirection(aura, trigger);
-        if (removed.getCatalystElement() == null && !removed.isOneWay()
-                && !removed.getAuraElement().equals(removed.getTriggerElement())) {
+        // 反向条目由本注册表自动生成（标记为 oneWay），据此判断是否需要一并清理
+        ElementReaction reverse = find(trigger, aura);
+        if (reverse != null && removed.getCatalystElements().isEmpty()
+                && reverse.getType() == removed.getType()
+                && !aura.equals(trigger)) {
             removeDirection(trigger, aura);
         }
         return removed;
@@ -478,6 +507,30 @@ public final class ElementReactionRegistry {
                 .priority(60)
                 .minAura(0.5f)
                 .requirePlayerSource(true)
+                .oneWay(true)
+                .build());
+
+        // ===== 反向补全：月为附着元素时的二元反应 =====
+        // 月+电能 / 月+虚空 的<b>反向</b>此前只存在于三元反应（需要水/落星催化剂）：
+        // 目标身上挂着月，再打电能/虚空时找不到任何二元反应，与 README 承诺的
+        // 「45 组合任意顺序都能触发」不符。这里补上低优先级的二元回落，
+        // 三元反应优先级（100）仍然高于它们，催化剂齐备时照旧走三元。
+
+        // 月（附着）+ 电能（触发）：月雷（催化剂不足时的二元回落）
+        register(ElementReaction.builder(Elements.MOON, Elements.ARC, ReactionType.DAMAGE)
+                .damage(9f)
+                .radius(2f)
+                .cooldown(45)
+                .priority(30)
+                .oneWay(true)
+                .build());
+
+        // 月（附着）+ 虚空（触发）：月蚀侵蚀（催化剂不足时的二元回落）
+        register(ElementReaction.builder(Elements.MOON, Elements.VOID, ReactionType.DAMAGE)
+                .damage(10f)
+                .radius(1.5f)
+                .cooldown(50)
+                .priority(30)
                 .oneWay(true)
                 .build());
     }

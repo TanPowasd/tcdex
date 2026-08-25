@@ -25,9 +25,14 @@ public interface ITinkersBridge {
     @Nullable
     Element getWeaponElement(ItemStack stack);
 
-    /** 获取武器元素；若元素充能尚未固化则立即随机固化并写回物品 NBT（用于伤害转化路径） */
+    /**
+     * 获取武器元素；若元素充能尚未固化则立即随机固化并写回物品 NBT（用于伤害转化路径）。
+     *
+     * @param random 世界随机源——由调用方传入，保证固化结果与世界种子/测试可复现
+     *               （旧签名内部 {@code RandomSource.create()} 每次新建系统熵随机源）
+     */
     @Nullable
-    Element getOrInitializeWeaponElement(ItemStack stack);
+    Element getOrInitializeWeaponElement(ItemStack stack, net.minecraft.util.RandomSource random);
 
     int getCatalystLevel(ItemStack stack);
 

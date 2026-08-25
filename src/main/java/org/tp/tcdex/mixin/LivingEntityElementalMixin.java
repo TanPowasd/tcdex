@@ -9,8 +9,10 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.network.PacketDistributor;
 import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -19,8 +21,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.debug.TcdexDebug;
-import org.tp.tcdex.element.ElementManager;
 import org.tp.tcdex.element.Element;
+import org.tp.tcdex.element.ElementBreakEffectRegistry;
+import org.tp.tcdex.element.ElementManager;
+import org.tp.tcdex.element.Elements;
 import org.tp.tcdex.modifier.elemental.ElementStatus;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.network.MonsterAuraSyncPacket;
@@ -28,41 +32,88 @@ import org.tp.tcdex.network.MonsterCombatSyncPacket;
 import org.tp.tcdex.network.MonsterShieldSyncPacket;
 import org.tp.tcdex.network.PacketHandler;
 import org.tp.tcdex.shield.PrismShieldConfig;
-import net.minecraftforge.network.PacketDistributor;
 
+import javax.annotation.Nullable;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
-import java.util.HashMap;
-import org.tp.tcdex.element.Elements;
 
 /**
  * 元素状态 Mixin：为所有 LivingEntity 注入元素状态存储，并在实体 tick 中结算状态。
  *
  * <p>状态规则（命运2 关键词简化版）：
  * <ul>
- *   <li>烈日 SOLAR：层数叠加，满 100 触发 Ignite（AOE 爆炸 + 点燃），清层</li>
- *   <li>冰影 STASIS：层数叠加，满 100 冻结（强减速 3 秒）；冻结中受击 Shatter +50%（见 ElementalStateEvents）</li>
- *   <li>虚空 VOID：标记，受击时 Volatile 爆炸（见 ElementalStateEvents）</li>
- *   <li>电弧 ARC：标记，受击时 Jolt 连锁闪电（见 ElementalStateEvents）</li>
- *   <li>缚丝 STRAND：标记，攻击者带此标记时伤害 -40%（见 ElementalStateEvents）</li>
+ *   <li>烈日 SOLAR：层数叠加，满 100 触发 Ignite（AOE 爆炸 + 点燃），清层；持续灼烧 DoT</li>
+ *   <li>冰影 STASIS：层数叠加，渐进减速；满 100 冻结，冻结中受击 Shatter 增伤</li>
+ *   <li>月 MOON：持续暗影 DoT，可被光能攻击净化</li>
+ *   <li>缚丝 STRAND：满 100 悬挂（定身不升空）</li>
+ *   <li>虚空 / 电弧 / 棱镜：标记型，受击时由 ElementKeywordRegistry 结算</li>
  * </ul>
  * 状态为运行时数据（随实体消失），不写入存档。</p>
+ *
+ * <p><b>本轮修复要点</b>：
+ * <ul>
+ *   <li>DoT 现在真正乘元素抗性（旧实现算出 resistance 却丢弃，与文档承诺不符）；</li>
+ *   <li>护盾 getter 不再有副作用——懒加载改为显式 {@link #tcdex$ensureShield()}
+ *       且仅服务端执行（旧实现在客户端读取护盾也会 roll 出一份不同的随机护盾，直接desync）；</li>
+ *   <li>附着广播改为脏标记 + 每 tick 至多一次批量发包（旧实现每次 addElementState
+ *       都对每个元素各发一包，AOE 场景下网络流量成倍膨胀）；</li>
+ *   <li>冻结不再每 tick 重复施加，改为进入冻结时一次性施加并记录窗口。</li>
+ * </ul></p>
  */
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityElementalMixin implements IElementalEntity {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /** DoT 结算间隔（tick）：0.5 秒一跳 */
+    @Unique
+    private static final int TCDEX_DOT_INTERVAL = 10;
+    /** 元素附着闪光节流间隔（tick） */
+    @Unique
+    private static final int TCDEX_FLASH_INTERVAL = 15;
+    /** 冻结持续时间（tick） */
+    @Unique
+    private static final int TCDEX_FREEZE_TICKS = 60;
+    /** 冻结用的减速强度（极高 amplifier = 完全定住） */
+    @Unique
+    private static final int TCDEX_FREEZE_AMPLIFIER = 250;
+    /** 破绽窗口时长（tick） */
+    @Unique
+    private static final int TCDEX_BREAK_TICKS = 60;
+    /** 失衡衰减间隔（tick）与每次衰减量 */
+    @Unique
+    private static final int TCDEX_IMBALANCE_DECAY_INTERVAL = 100;
+    @Unique
+    private static final float TCDEX_IMBALANCE_DECAY_AMOUNT = 5.0f;
+    /** 元素适应上限与每秒衰减量 */
+    @Unique
+    private static final float TCDEX_ADAPTATION_CAP = 0.5f;
+    @Unique
+    private static final float TCDEX_ADAPTATION_DECAY = 0.01f;
+    /** 护盾量占最大生命的比例 */
+    @Unique
+    private static final float TCDEX_SHIELD_HEALTH_PERCENT = 0.5f;
+    /** Ignite 基础伤害与半径 */
+    @Unique
+    private static final float TCDEX_IGNITE_DAMAGE = 100.0f;
+    @Unique
+    private static final double TCDEX_IGNITE_RADIUS = 4.0;
+
     @Unique
     private final Map<Element, ElementStatus> tcdex$elementStates = new HashMap<>();
 
-    /** 灼烧 DoT 计时器：每 10 tick 结算一跳（0.5 秒） */
+    /** 灼烧 DoT 计时器 */
     @Unique
     private int tcdex$scorchCounter;
 
-    /** 月蚀 DoT 计时器：每 10 tick 结算一跳（0.5 秒） */
+    /** 月蚀 DoT 计时器 */
     @Unique
     private int tcdex$moonCounter;
+
+    /** 冻结窗口剩余 tick（>0 = 冻结中，避免每 tick 重复施加效果） */
+    @Unique
+    private int tcdex$frozenTicks;
 
     /** 破绽/失衡：当前失衡值（0~100） */
     @Unique
@@ -83,7 +134,6 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     /**
      * 破绽类型化：进入破绽时固化的来源元素（决定破绽性质——燃尽/脆裂/防御崩坏等；
      * 由 {@link org.tp.tcdex.event.ImbalanceEvents} 经双参 addImbalance 上报）。
-     * 动能破绽为 {@link Element#KINETIC}；单参数失衡积累不改变该值。
      */
     @Unique
     private Element tcdex$breakSource;
@@ -91,6 +141,14 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     /** 元素附着变化闪光节流：元素 → 上次闪光 gameTime */
     @Unique
     private final Map<Element, Long> tcdex$lastElementFlash = new HashMap<>();
+
+    /** 附着同步脏标记：本 tick 内附着有变化，tick 末统一发包 */
+    @Unique
+    private boolean tcdex$auraDirty;
+
+    /** 战斗状态（失衡/破绽/适应）同步脏标记 */
+    @Unique
+    private boolean tcdex$combatDirty;
 
     /** 元素护盾：护盾元素（null = 无护盾） */
     @Unique
@@ -104,11 +162,11 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     @Unique
     private int tcdex$shieldLayers;
 
-    /** 元素攻击元素：护盾分配时固化（与护盾同源），护盾被打破后保留（元素攻击不随护盾消失） */
+    /** 元素攻击元素：护盾分配时固化（与护盾同源），护盾被打破后保留 */
     @Unique
     private Element tcdex$attackElement;
 
-    /** 元素护盾：是否已从护盾表初始化 */
+    /** 元素护盾：是否已完成初始化（分配或确认无盾） */
     @Unique
     private boolean tcdex$shieldInit;
 
@@ -116,11 +174,11 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     @Unique
     private long tcdex$lastShieldHitTime;
 
-    /** 棱镜盾：回复计时器（每回复周期一跳） */
+    /** 棱镜盾：回复计时器 */
     @Unique
     private int tcdex$shieldRegenCounter;
 
-    // ===== IElementalEntity 实现 =====
+    // ===== 元素状态 =====
 
     @Override
     public float getElementStacks(Element type) {
@@ -136,39 +194,23 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
 
     @Override
     public void addElementState(Element type, float stacks, int duration) {
+        if (type == null) {
+            return;
+        }
         ElementStatus status = tcdex$elementStates.computeIfAbsent(type, t -> new ElementStatus(0, 0));
-        status.stacks = Math.min(ElementStatus.MAX_STACKS, status.stacks + stacks);
+        status.stacks = Math.min(ElementStatus.MAX_STACKS, status.stacks + Math.max(0.0f, stacks));
         status.duration = Math.max(status.duration, duration);
         // 元素反应附着量：每次施加元素时按元素基础附着量累加
         status.aura += Math.max(0.0f, type.getAuraPerHit());
         tcdex$elementFlash(type);
-        tcdex$broadcastAura();
-    }
-
-    /** 元素附着变化时，在目标位置播发元素色粒子闪光（同元素 15 tick 节流） */
-    @Unique
-    private void tcdex$elementFlash(Element type) {
-        if (type == null || ((LivingEntity) (Object) this).level().isClientSide) {
-            return;
-        }
-        LivingEntity self = (LivingEntity) (Object) this;
-        long now = self.level().getGameTime();
-        Long last = tcdex$lastElementFlash.get(type);
-        if (last != null && now - last < 15) {
-            return;
-        }
-        tcdex$lastElementFlash.put(type, now);
-        if (self.level() instanceof ServerLevel serverLevel) {
-            serverLevel.sendParticles(type.getParticle(),
-                    self.getX(), self.getY() + 1.0, self.getZ(),
-                    10, 0.3, 0.3, 0.3, 0.01);
-        }
+        tcdex$auraDirty = true;
     }
 
     @Override
     public void clearElementState(Element type) {
-        tcdex$broadcastAuraClear(type);
-        tcdex$elementStates.remove(type);
+        if (tcdex$elementStates.remove(type) != null) {
+            tcdex$broadcastAuraClear(type);
+        }
     }
 
     @Override
@@ -176,7 +218,7 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
         return tcdex$elementStates;
     }
 
-    // ===== 元素附着量实现（用于 TCDEX 元素反应） =====
+    // ===== 元素附着量 =====
 
     @Override
     public float getAura(Element type) {
@@ -186,25 +228,20 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
 
     @Override
     public void addAuraAmount(Element type, float amount) {
-        if (amount <= 0) {
-            return;
-        }
-        ElementStatus status = tcdex$elementStates.computeIfAbsent(type, t -> new ElementStatus(0, 0));
-        status.aura += amount;
-        tcdex$elementFlash(type);
-        tcdex$broadcastAura();
+        addAura(type, amount, 0);
     }
 
     @Override
     public void addAura(Element type, float amount, int duration) {
-        if (amount <= 0) {
+        if (type == null || amount <= 0) {
             return;
         }
         ElementStatus status = tcdex$elementStates.computeIfAbsent(type, t -> new ElementStatus(0, 0));
         status.aura += amount;
-        status.duration = Math.max(status.duration, duration);
+        // duration = 0 表示"只加附着不刷新状态"，但至少保留一个衰减窗口，避免附着挂在 duration=0 的状态上被立刻清除
+        status.duration = Math.max(status.duration, duration > 0 ? duration : type.getStateDuration());
         tcdex$elementFlash(type);
-        tcdex$broadcastAura();
+        tcdex$auraDirty = true;
     }
 
     @Override
@@ -215,30 +252,63 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
         }
         float consumed = Math.min(status.aura, amount);
         status.aura -= consumed;
+        // 附着量归零时保留 keyword stacks/duration，仅清除"附着"本身
         if (status.aura <= 0) {
+            status.aura = 0.0f;
             tcdex$broadcastAuraClear(type);
         } else {
-            tcdex$broadcastAura();
+            tcdex$auraDirty = true;
         }
-        // 附着量归零时保留 keyword stacks/duration，仅清除“附着”本身
         return consumed;
+    }
+
+    @Override
+    public long getReactionTime(Element type, Element other) {
+        ElementStatus status = tcdex$elementStates.get(type);
+        return status == null || other == null ? 0L : status.getReactionTime(other.getId());
+    }
+
+    @Override
+    public void markReaction(Element type, Element other, long gameTime) {
+        if (type == null || other == null) {
+            return;
+        }
+        // 双向写入：无论后续以哪一侧为附着元素查询，都能命中同一冷却
+        ElementStatus status = tcdex$elementStates.get(type);
+        if (status != null) {
+            status.markReaction(other.getId(), gameTime);
+        }
+        ElementStatus otherStatus = tcdex$elementStates.get(other);
+        if (otherStatus != null) {
+            otherStatus.markReaction(type.getId(), gameTime);
+        }
     }
 
     @Override
     public long getLastReactionTime(Element type) {
         ElementStatus status = tcdex$elementStates.get(type);
-        return status == null ? 0 : status.lastReactionTime;
+        return status == null ? 0L : status.getLastReactionTime();
     }
 
-    @Override
-    public void markReaction(Element type, long gameTime) {
-        ElementStatus status = tcdex$elementStates.get(type);
-        if (status != null) {
-            status.lastReactionTime = gameTime;
+    /** 元素附着变化时，在目标位置播发元素色粒子闪光（同元素节流） */
+    @Unique
+    private void tcdex$elementFlash(Element type) {
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (type == null || !(self.level() instanceof ServerLevel serverLevel)) {
+            return;
         }
+        long now = serverLevel.getGameTime();
+        Long last = tcdex$lastElementFlash.get(type);
+        if (last != null && now - last < TCDEX_FLASH_INTERVAL) {
+            return;
+        }
+        tcdex$lastElementFlash.put(type, now);
+        serverLevel.sendParticles(type.getParticle(),
+                self.getX(), self.getY() + 1.0, self.getZ(),
+                10, 0.3, 0.3, 0.3, 0.01);
     }
 
-    // ===== 破绽/失衡实现 =====
+    // ===== 破绽 / 失衡 =====
 
     @Override
     public float getImbalance() {
@@ -251,32 +321,34 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     }
 
     @Override
-    public void addImbalance(float amount, @javax.annotation.Nullable Element source) {
+    public void addImbalance(float amount, @Nullable Element source) {
         tcdex$accumulateImbalance(amount, source);
     }
 
     @Override
-    @javax.annotation.Nullable
+    @Nullable
     public Element getBreakSource() {
         return tcdex$breakSource;
     }
 
     @Unique
-    private void tcdex$accumulateImbalance(float amount, @javax.annotation.Nullable Element source) {
-        if (amount <= 0) {
+    private void tcdex$accumulateImbalance(float amount, @Nullable Element source) {
+        if (amount <= 0 || tcdex$breakTicks > 0) {
+            // 破绽窗口内不再累积失衡，也不改写破绽来源——否则窗口中途换源会导致
+            // 破绽类型（燃尽/脆裂/防御崩坏）在一次窗口内跳变
             return;
         }
         if (source != null) {
-            tcdex$breakSource = source; // 固化破绽类型来源（最后一击元素优先）
+            tcdex$breakSource = source;
         }
         tcdex$imbalance = Math.min(100.0f, tcdex$imbalance + amount);
         tcdex$imbalanceDecay = 0;
         if (tcdex$imbalance >= 100.0f) {
             tcdex$imbalance = 0.0f;
-            tcdex$breakTicks = 60;
+            tcdex$breakTicks = TCDEX_BREAK_TICKS;
             tcdex$onBreakEnter((LivingEntity) (Object) this);
         }
-        tcdex$broadcastCombat();
+        tcdex$combatDirty = true;
     }
 
     @Override
@@ -284,7 +356,7 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
         tcdex$imbalance = 0.0f;
         tcdex$imbalanceDecay = 0;
         tcdex$breakSource = null;
-        tcdex$broadcastCombat();
+        tcdex$combatDirty = true;
     }
 
     @Override
@@ -295,10 +367,16 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     @Override
     public void setBreakTicks(int ticks) {
         tcdex$breakTicks = Math.max(0, ticks);
-        tcdex$broadcastCombat();
+        if (tcdex$breakTicks == 0) {
+            // 窗口被外部结束（终结技消耗）：同步清空来源与失衡，保持状态一致
+            tcdex$breakSource = null;
+            tcdex$imbalance = 0.0f;
+            tcdex$imbalanceDecay = 0;
+        }
+        tcdex$combatDirty = true;
     }
 
-    // ===== 元素适应实现 =====
+    // ===== 元素适应 =====
 
     @Override
     public float getElementAdaptation(Element type) {
@@ -311,20 +389,24 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
             return;
         }
         float current = tcdex$elementAdaptations.getOrDefault(type, 0.0f);
-        tcdex$elementAdaptations.put(type, Math.min(0.5f, current + amount));
+        float next = Math.min(TCDEX_ADAPTATION_CAP, current + amount);
+        if (next != current) {
+            tcdex$elementAdaptations.put(type, next);
+            tcdex$combatDirty = true;
+        }
     }
 
-    // ===== 元素护盾实现（懒加载：首次访问时查 ElementManager 护盾表） =====
+    // ===== 元素护盾 =====
 
     @Override
     public Element getShieldElement() {
-        tcdex$initShield();
+        tcdex$ensureShield();
         return tcdex$shieldElement;
     }
 
     @Override
     public float getShieldAmount() {
-        tcdex$initShield();
+        tcdex$ensureShield();
         return tcdex$shieldAmount;
     }
 
@@ -345,13 +427,16 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
 
     @Override
     public float consumeShield(float damage, boolean permanent) {
-        tcdex$initShield();
+        tcdex$ensureShield();
+        if (tcdex$shieldAmount <= 0 || damage <= 0) {
+            return Math.max(0.0f, damage);
+        }
         float overflow = Math.max(0.0f, damage - tcdex$shieldAmount);
         tcdex$shieldAmount = Math.max(0.0f, tcdex$shieldAmount - damage);
-        // 护盾完全耗尽（完全破坏）：
+        // 护盾完全耗尽：
         // - permanent（棱镜伤害打穿）：清除护盾元素 → 永久失效，不再回复
-        // - 非永久（非棱镜伤害打穿）：保留护盾元素 → 脱战回复可重新长满
-        // 元素攻击不受影响（攻击元素固化于分配时，独立于护盾状态）
+        // - 非永久：保留护盾元素 → 脱战回复可重新长满
+        // 攻击元素不受影响（固化于分配时，独立于护盾状态）
         if (tcdex$shieldAmount <= 0 && tcdex$shieldElement != null && permanent) {
             tcdex$shieldElement = null;
         }
@@ -365,14 +450,13 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
         tcdex$shieldAmount = 0.0f;
         tcdex$shieldInit = true;
         tcdex$broadcastShield();
-        // 注意：攻击元素保留（固化于分配时，不随护盾销毁而消失）
+        // 攻击元素保留（固化于分配时，不随护盾销毁而消失）
     }
 
     @Override
     public void setShield(Element element, float amount) {
         tcdex$shieldElement = element;
-        // 攻击元素与护盾同源，分配时固化；动能护盾例外——动能不是攻击元素，
-        // 动能盾怪物为纯动能攻击（不施加任何元素状态）
+        // 攻击元素与护盾同源，分配时固化；动能护盾例外——动能盾怪物为纯动能攻击
         tcdex$attackElement = Elements.KINETIC.equals(element) ? null : element;
         tcdex$shieldAmount = Math.max(0.0f, amount);
         tcdex$shieldInit = true;
@@ -381,7 +465,7 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
 
     @Override
     public Element getAttackElement() {
-        tcdex$initShield(); // 保证攻击元素已随护盾初始化（与护盾同源分配）
+        tcdex$ensureShield();
         return tcdex$attackElement;
     }
 
@@ -395,7 +479,43 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
         return tcdex$lastShieldHitTime;
     }
 
-    /** 护盾变化广播给追踪该实体的玩家（客户端 HUD 缓存显示） */
+    /**
+     * 护盾懒加载兜底：敌对生物加权随机护盾，其余无盾。
+     *
+     * <p>正常路径是生成时由 {@code ElementalStateEvents} 分配（setShield）；此处兜底覆盖
+     * 「监听器注册前生成 / 被召唤 / 由其他 mod 直接放入世界」的实体。</p>
+     *
+     * <p><b>仅服务端执行</b>：客户端调用 roll 会得到与服务端不同的随机结果，
+     * HUD 会显示一个服务端并不存在的护盾。</p>
+     */
+    @Unique
+    private void tcdex$ensureShield() {
+        if (tcdex$shieldInit) {
+            return;
+        }
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (self.level().isClientSide) {
+            return; // 客户端等服务端同步包，不自行分配
+        }
+        tcdex$shieldInit = true;
+        // 黑名单生物绝对无盾
+        if (ElementManager.isShieldBlacklisted(self)) {
+            return;
+        }
+        Element element = ElementManager.isMonster(self)
+                ? ElementManager.rollShieldElement(self.getRandom())
+                : null;
+        if (element != null) {
+            tcdex$shieldElement = element;
+            tcdex$attackElement = Elements.KINETIC.equals(element) ? null : element;
+            tcdex$shieldAmount = self.getMaxHealth() * TCDEX_SHIELD_HEALTH_PERCENT;
+            tcdex$broadcastShield();
+        }
+    }
+
+    // ===== 网络同步 =====
+
+    /** 护盾变化广播给追踪该实体的玩家 */
     @Unique
     private void tcdex$broadcastShield() {
         LivingEntity self = (LivingEntity) (Object) this;
@@ -408,19 +528,25 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
                         tcdex$shieldAmount));
     }
 
-    /** 元素附着变化广播给追踪该实体的玩家（客户端元素附着 HUD） */
+    /**
+     * 附着变化广播（每 tick 至多一次，由脏标记驱动）。
+     *
+     * <p>旧实现在每次 {@code addElementState}/{@code addAura}/{@code consumeAura} 里
+     * 对<b>每个</b>有附着的元素各发一包；扩散/引爆一次可能触发数十次调用 × 数个元素，
+     * 网络流量成倍膨胀。</p>
+     */
     @Unique
-    private void tcdex$broadcastAura() {
+    private void tcdex$flushAuraSync() {
         LivingEntity self = (LivingEntity) (Object) this;
-        if (self.level().isClientSide) {
+        if (!tcdex$auraDirty || self.level().isClientSide) {
+            tcdex$auraDirty = false;
             return;
         }
+        tcdex$auraDirty = false;
         for (Map.Entry<Element, ElementStatus> entry : tcdex$elementStates.entrySet()) {
             if (entry.getValue().aura > 0) {
                 PacketHandler.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> self),
-                        new MonsterAuraSyncPacket(self.getId(),
-                                entry.getKey().getId(),
-                                entry.getValue().aura));
+                        new MonsterAuraSyncPacket(self.getId(), entry.getKey().getId(), entry.getValue().aura));
             }
         }
     }
@@ -429,80 +555,26 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     @Unique
     private void tcdex$broadcastAuraClear(Element type) {
         LivingEntity self = (LivingEntity) (Object) this;
-        if (self.level().isClientSide) {
+        if (self.level().isClientSide || type == null) {
             return;
         }
         PacketHandler.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> self),
                 new MonsterAuraSyncPacket(self.getId(), type.getId(), 0.0f));
     }
 
-    /**
-     * 失衡 / 破绽 / 元素适应变化广播给追踪该实体的玩家
-     * （客户端破绽量表与名字标记，见 MonsterBreakHud）。
-     */
+    /** 失衡 / 破绽 / 元素适应变化广播（脏标记驱动，见 MonsterBreakHud） */
     @Unique
-    private void tcdex$broadcastCombat() {
+    private void tcdex$flushCombatSync() {
         LivingEntity self = (LivingEntity) (Object) this;
-        if (self.level().isClientSide) {
+        if (!tcdex$combatDirty || self.level().isClientSide) {
+            tcdex$combatDirty = false;
             return;
         }
+        tcdex$combatDirty = false;
         PacketHandler.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> self),
                 new MonsterCombatSyncPacket(self.getId(), tcdex$imbalance, tcdex$breakTicks,
                         tcdex$breakSource != null ? tcdex$breakSource.getId() : "",
                         tcdex$elementAdaptations));
-    }
-
-    // ===== 破绽类型化（原命原创机制） =====
-
-    /**
-     * 进入破绽的入场效果：按来源元素触发一次性演出/伤害。
-     * 窗口内持续效果见 {@link #tcdex$applyBreakRider}，受击增伤见 ImbalanceEvents。
-     */
-    @Unique
-    private void tcdex$onBreakEnter(LivingEntity self) {
-        Element src = tcdex$breakSource;
-        if (src == null || self.level().isClientSide()) {
-            return;
-        }
-        org.tp.tcdex.element.ElementBreakEffectRegistry.onBreakEnter(self.level(), self, src);
-    }
-
-    /**
-     * 破绽窗口内每秒结算的类型效果：
-     * 动能=防御崩坏（纯粹伤害无视护甲）、缚丝=撕裂流血、月=暗影侵蚀、
-     * 水=持续挂水（可在破绽中继续触发反应）、烈日=刷新燃烧、电能=电击最近敌人、罡流=持续牵引。
-     */
-    @Unique
-    private void tcdex$applyBreakRider(LivingEntity self, Element src) {
-        org.tp.tcdex.element.ElementBreakEffectRegistry.onBreakTick(self.level(), self, src);
-    }
-
-    /**
-     * 懒加载兜底：敌对生物加权随机护盾，其余无盾。
-     * 正常情况下生成时已由 ElementalStateEvents 分配（setShield），此处仅兜底。
-     */
-    @Unique
-    private void tcdex$initShield() {
-        if (tcdex$shieldInit) {
-            return;
-        }
-        tcdex$shieldInit = true;
-        LivingEntity self = (LivingEntity) (Object) this;
-        // 黑名单生物绝对无盾（含懒加载路径：防止被攻击/查询时兜底分配护盾）
-        if (ElementManager.isShieldBlacklisted(self)) {
-            return;
-        }
-        Element element = ElementManager.isMonster(self)
-                ? ElementManager.rollShieldElement(self.getRandom())
-                : null;
-        if (element != null) {
-            tcdex$shieldElement = element;
-            // 动能护盾例外：攻击元素保持 null（见 setShield 注释）
-            tcdex$attackElement = Elements.KINETIC.equals(element) ? null : element; // 攻击元素同源固化
-            // 护盾量 = 最大生命 × 50%（命运2 固定比例护盾）
-            tcdex$shieldAmount = self.getMaxHealth() * 0.5f;
-            tcdex$broadcastShield();
-        }
     }
 
     // ===== tick 结算 =====
@@ -514,6 +586,34 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
         if (level.isClientSide) {
             return;
         }
+        long now = level.getGameTime();
+
+        tcdex$tickElementStates(self, level);
+        tcdex$tickBreak(self, level, now);
+        tcdex$tickAdaptation(now);
+        tcdex$tickPrismShieldRegen(self, now);
+
+        tcdex$flushAuraSync();
+        tcdex$flushCombatSync();
+    }
+
+    /** 元素状态结算：时长衰减、附着衰减、各元素关键词效果 */
+    @Unique
+    private void tcdex$tickElementStates(LivingEntity self, Level level) {
+        if (tcdex$elementStates.isEmpty()) {
+            return;
+        }
+        boolean scorchTick = ++tcdex$scorchCounter >= TCDEX_DOT_INTERVAL;
+        boolean moonTick = ++tcdex$moonCounter >= TCDEX_DOT_INTERVAL;
+        if (scorchTick) {
+            tcdex$scorchCounter = 0;
+        }
+        if (moonTick) {
+            tcdex$moonCounter = 0;
+        }
+        if (tcdex$frozenTicks > 0) {
+            tcdex$frozenTicks--;
+        }
 
         Iterator<Map.Entry<Element, ElementStatus>> iterator = tcdex$elementStates.entrySet().iterator();
         while (iterator.hasNext()) {
@@ -521,24 +621,22 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
             Element type = entry.getKey();
             ElementStatus status = entry.getValue();
 
-            // 计时衰减
-            status.duration--;
-            if (status.duration <= 0) {
+            // 时长衰减
+            if (--status.duration <= 0) {
                 tcdex$broadcastAuraClear(type);
                 iterator.remove();
                 continue;
             }
 
-            // 元素附着量衰减（用于元素反应）
+            // 附着量衰减（元素反应资源）
             if (status.aura > 0) {
-                float oldAura = status.aura;
                 status.aura = Math.max(0.0f, status.aura - ElementManager.getAuraDecayPerTick());
-                if (oldAura > 0 && status.aura <= 0) {
+                if (status.aura <= 0) {
                     tcdex$broadcastAuraClear(type);
                 }
             }
 
-            // 烈日：满 100 层 → Ignite 引爆
+            // 烈日：满层 Ignite 引爆（清除状态）
             if (Elements.SOLAR.equals(type) && status.stacks >= ElementStatus.MAX_STACKS) {
                 tcdex$ignite(self, type);
                 iterator.remove();
@@ -548,152 +646,200 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
                 continue;
             }
 
-            // 烈日：灼烧 DoT（每 10 tick 一跳 = 0.5s；每跳伤害 = 层数 × 系数 × 10，保持 DPS）
-            // 用 scorch 伤害源（bypasses_invulnerability tag）：无视无敌帧稳定结算，
-            // 结算后释放无敌帧，避免吞掉玩家的攻击
-            if (Elements.SOLAR.equals(type) && type.getDoTPerStack() > 0) {
-                tcdex$scorchCounter++;
-                if (tcdex$scorchCounter >= 10) {
-                    tcdex$scorchCounter = 0;
-                    float resistance = ElementManager.getResistance(self, type);
-                    float dot = status.stacks * type.getDoTPerStack() * 10f;
-                    if (dot > 0.01f) {
-                        self.hurt(org.tp.tcdex.damage.ModDamageSources.scorch(self), dot);
-                        self.invulnerableTime = 0; // 释放无敌帧，玩家攻击不受影响
-                    }
-                }
+            // 烈日：灼烧 DoT（scorch 伤害源带 bypasses_invulnerability，稳定结算后释放无敌帧）
+            if (scorchTick && Elements.SOLAR.equals(type)) {
+                tcdex$applyDot(self, type, status, ModDamageSources.scorch(self));
             }
 
-            // 月蚀：持续暗影伤害（魔法伤害，避免自我元素反应循环）
-            if (Elements.MOON.equals(type) && type.getDoTPerStack() > 0) {
-                tcdex$moonCounter++;
-                if (tcdex$moonCounter >= 10) {
-                    tcdex$moonCounter = 0;
-                    float resistance = ElementManager.getResistance(self, type);
-                    float dot = status.stacks * type.getDoTPerStack() * 10f;
-                    if (dot > 0.01f) {
-                        self.hurt(self.damageSources().magic(), dot);
-                        self.invulnerableTime = 0;
-                    }
-                }
+            // 月蚀：持续暗影 DoT（用 scorch 伤害源保证不被无敌帧吞，且不触发元素反应自环）
+            if (moonTick && Elements.MOON.equals(type)) {
+                tcdex$applyDot(self, type, status, ModDamageSources.scorch(self));
             }
 
-            // 冰影：渐进减速（≥50 缓慢 I / ≥75 缓慢 II），满 100 → 冻结（强减速 3 秒）
+            // 冰影：渐进减速；满层冻结
             if (Elements.STASIS.equals(type)) {
-                if (status.stacks >= ElementStatus.MAX_STACKS) {
-                    MobEffectInstance current = self.getEffect(MobEffects.MOVEMENT_SLOWDOWN);
-                    if (current == null || current.getAmplifier() != 250) {
-                        self.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 60, 250, false, true));
-                        if (TcdexDebug.isElementalEnabled()) {
-                            LOGGER.info("[元素调试] {} 冻结!", self.getDisplayName().getString());
-                        }
-                    }
-                } else if (status.stacks >= 50) {
-                    self.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 40, status.stacks >= 75 ? 1 : 0, false, true));
-                }
+                tcdex$applyStasis(self, status);
             }
 
-            // 缚丝：满 100 层 → 悬挂（Suspend）
-            // 定身不升空：锁位移 + 停止寻路 + 强减速，目标停留在原高度，
-            // 玩家近战/远程均可正常攻击（命运2 Suspend 语义）。
-            // 不清标记——直到状态 duration 到期自然解除（期间 Sever 持续生效）
+            // 缚丝：满层悬挂（定身不升空）
             if (Elements.STRAND.equals(type) && status.stacks >= ElementStatus.MAX_STACKS) {
-                self.setDeltaMovement(0, 0, 0);
-                self.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 10, 5, false, true));
-                if (self instanceof net.minecraft.world.entity.Mob mob) {
-                    mob.getNavigation().stop();
-                }
-                if (level instanceof ServerLevel serverLevel && level.getGameTime() % 20 == 0) {
-                    serverLevel.sendParticles(type.getParticle(), self.getX(), self.getY() + 0.5, self.getZ(), 4, 0.3, 0.3, 0.3, 0.02);
-                }
-                if (TcdexDebug.isElementalEnabled()) {
-                    LOGGER.info("[元素调试] {} 悬挂!", self.getDisplayName().getString());
-                }
+                tcdex$applySuspend(self, level, type);
             }
         }
+    }
 
-        // ===== 破绽/失衡（原创战斗机制） =====
+    /**
+     * DoT 一跳：伤害 = 层数 × 每层系数 × 单跳倍率 × <b>元素抗性</b>。
+     *
+     * <p>抗性乘算是文档承诺的行为（{@code Element#getDoTPerStack} javadoc），
+     * 旧实现计算了 resistance 却从未用上——火焰生物照样被灼烧打满伤害。</p>
+     */
+    @Unique
+    private void tcdex$applyDot(LivingEntity self, Element type, ElementStatus status, DamageSource source) {
+        float perStack = type.getDoTPerStack();
+        if (perStack <= 0 || status.stacks <= 0) {
+            return;
+        }
+        float resistance = ElementManager.getResistance(self, type);
+        float dot = status.stacks * perStack * TCDEX_DOT_INTERVAL * resistance;
+        if (dot > 0.01f) {
+            self.hurt(source, dot);
+            self.invulnerableTime = 0; // 释放无敌帧，玩家攻击不受影响
+        }
+    }
+
+    /** 冰影：≥50 缓慢 I / ≥75 缓慢 II；满 100 进入冻结窗口（一次性施加，不每 tick 重复） */
+    @Unique
+    private void tcdex$applyStasis(LivingEntity self, ElementStatus status) {
+        if (status.stacks >= ElementStatus.MAX_STACKS) {
+            if (tcdex$frozenTicks <= 0) {
+                tcdex$frozenTicks = TCDEX_FREEZE_TICKS;
+                self.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN,
+                        TCDEX_FREEZE_TICKS, TCDEX_FREEZE_AMPLIFIER, false, true));
+                if (TcdexDebug.isElementalEnabled()) {
+                    LOGGER.info("[元素调试] {} 冻结!", self.getDisplayName().getString());
+                }
+            }
+        } else if (status.stacks >= 50) {
+            self.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 40,
+                    status.stacks >= 75 ? 1 : 0, false, true));
+        }
+    }
+
+    /**
+     * 缚丝悬挂（命运2 Suspend 语义）：锁位移 + 停止寻路 + 强减速，目标停留原高度，
+     * 玩家近战/远程均可正常攻击。不清标记——直到状态到期自然解除（期间 Sever 持续生效）。
+     */
+    @Unique
+    private void tcdex$applySuspend(LivingEntity self, Level level, Element type) {
+        self.setDeltaMovement(0, 0, 0);
+        self.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 10, 5, false, true));
+        if (self instanceof Mob mob) {
+            mob.getNavigation().stop();
+        }
+        if (level instanceof ServerLevel serverLevel && level.getGameTime() % 20 == 0) {
+            serverLevel.sendParticles(type.getParticle(),
+                    self.getX(), self.getY() + 0.5, self.getZ(), 4, 0.3, 0.3, 0.3, 0.02);
+        }
+        if (TcdexDebug.isElementalEnabled()) {
+            LOGGER.info("[元素调试] {} 悬挂!", self.getDisplayName().getString());
+        }
+    }
+
+    /** 破绽窗口结算 / 失衡自然衰减 */
+    @Unique
+    private void tcdex$tickBreak(LivingEntity self, Level level, long now) {
         if (tcdex$breakTicks > 0) {
             tcdex$breakTicks--;
             self.setDeltaMovement(0, 0, 0);
             self.hurtMarked = true;
-            if (self instanceof net.minecraft.world.entity.Mob mob) {
+            if (self instanceof Mob mob) {
                 mob.getNavigation().stop();
                 mob.setTarget(null);
             }
             self.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 10, 5, false, true));
             self.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 10, 2, false, true));
 
-            // 破绽类型化（原命原创机制）：窗口内每秒结算来源元素对应的效果
-            if (tcdex$breakSource != null && level.getGameTime() % 20 == 0) {
-                tcdex$applyBreakRider(self, tcdex$breakSource);
+            // 破绽类型化：窗口内每秒结算来源元素对应的效果
+            if (tcdex$breakSource != null && now % 20 == 0) {
+                ElementBreakEffectRegistry.onBreakTick(level, self, tcdex$breakSource);
             }
 
             if (tcdex$breakTicks <= 0) {
                 tcdex$imbalance = 0;
                 tcdex$breakSource = null;
-                tcdex$broadcastCombat();
+                tcdex$combatDirty = true;
             }
-        } else if (tcdex$imbalance > 0) {
-            tcdex$imbalanceDecay++;
-            if (tcdex$imbalanceDecay >= 100) {
-                tcdex$imbalance = Math.max(0.0f, tcdex$imbalance - 5.0f);
-                tcdex$imbalanceDecay = 0;
-                tcdex$broadcastCombat();
-            }
-        }
-
-        // ===== 元素适应衰减 =====
-        if (!tcdex$elementAdaptations.isEmpty() && level.getGameTime() % 20 == 0) {
-            Iterator<Map.Entry<Element, Float>> it = tcdex$elementAdaptations.entrySet().iterator();
-            while (it.hasNext()) {
-                Map.Entry<Element, Float> entry = it.next();
-                float next = entry.getValue() - 0.01f;
-                if (next <= 0) {
-                    it.remove();
-                } else {
-                    entry.setValue(next);
-                }
-            }
-        }
-
-        // ===== 棱镜盾：脱战回复（参数配置化，见 PrismShieldConfig） =====
-        // 受击（markShieldHit）后脱战延迟未受伤 → 每回复周期回 10% 最大护盾值（Boss 棱镜盾专属）。
-        // 棱镜伤害打穿（permanent）会清除元素 → 永久不再回复；
-        // 非棱镜伤害打穿会保留元素 → 护盾从 0 开始重新回复（长满）。
-        if (Elements.PRISM.equals(tcdex$shieldElement)) {
-            float maxShield = self.getMaxHealth() * 0.5f;
-            if (tcdex$shieldAmount < maxShield
-                    && level.getGameTime() - tcdex$lastShieldHitTime >= PrismShieldConfig.getRegenDelayTicks()) {
-                tcdex$shieldRegenCounter++;
-                if (tcdex$shieldRegenCounter >= PrismShieldConfig.getRegenCycle()) {
-                    tcdex$shieldRegenCounter = 0;
-                    tcdex$shieldAmount = Math.min(maxShield, tcdex$shieldAmount + maxShield * PrismShieldConfig.getRegenPercent());
-                    tcdex$broadcastShield();
-                }
-            } else {
-                tcdex$shieldRegenCounter = 0;
-            }
+        } else if (tcdex$imbalance > 0 && ++tcdex$imbalanceDecay >= TCDEX_IMBALANCE_DECAY_INTERVAL) {
+            tcdex$imbalance = Math.max(0.0f, tcdex$imbalance - TCDEX_IMBALANCE_DECAY_AMOUNT);
+            tcdex$imbalanceDecay = 0;
+            tcdex$combatDirty = true;
         }
     }
 
-    /** Ignite：以实体为中心 AOE 爆炸（基础 100 × 元素抗性），波及点燃。 */
+    /** 元素适应每秒衰减 */
+    @Unique
+    private void tcdex$tickAdaptation(long now) {
+        if (tcdex$elementAdaptations.isEmpty() || now % 20 != 0) {
+            return;
+        }
+        Iterator<Map.Entry<Element, Float>> it = tcdex$elementAdaptations.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<Element, Float> entry = it.next();
+            float next = entry.getValue() - TCDEX_ADAPTATION_DECAY;
+            if (next <= 0) {
+                it.remove();
+            } else {
+                entry.setValue(next);
+            }
+        }
+        tcdex$combatDirty = true;
+    }
+
+    /**
+     * 棱镜盾脱战回复（Boss 棱镜盾专属，参数见 {@link PrismShieldConfig}）。
+     *
+     * <p>受击（markShieldHit）后脱战延迟未受伤 → 每回复周期回一定比例最大护盾值。
+     * 棱镜伤害打穿会清除元素（永久失效）；非棱镜伤害打穿保留元素，可从 0 重新长满。</p>
+     */
+    @Unique
+    private void tcdex$tickPrismShieldRegen(LivingEntity self, long now) {
+        if (!Elements.PRISM.equals(tcdex$shieldElement)) {
+            return;
+        }
+        float maxShield = self.getMaxHealth() * TCDEX_SHIELD_HEALTH_PERCENT;
+        if (tcdex$shieldAmount >= maxShield
+                || now - tcdex$lastShieldHitTime < PrismShieldConfig.getRegenDelayTicks()) {
+            tcdex$shieldRegenCounter = 0;
+            return;
+        }
+        if (++tcdex$shieldRegenCounter >= PrismShieldConfig.getRegenCycle()) {
+            tcdex$shieldRegenCounter = 0;
+            tcdex$shieldAmount = Math.min(maxShield,
+                    tcdex$shieldAmount + maxShield * PrismShieldConfig.getRegenPercent());
+            tcdex$broadcastShield();
+        }
+    }
+
+    // ===== 破绽入场 =====
+
+    /**
+     * 进入破绽的入场效果：按来源元素触发一次性演出/伤害。
+     * 窗口内持续效果见 {@link #tcdex$tickBreak}，受击增伤见 ImbalanceEvents。
+     */
+    @Unique
+    private void tcdex$onBreakEnter(LivingEntity self) {
+        Element src = tcdex$breakSource;
+        if (src == null || self.level().isClientSide()) {
+            return;
+        }
+        ElementBreakEffectRegistry.onBreakEnter(self.level(), self, src);
+    }
+
+    /**
+     * Ignite：以实体为中心 AOE 爆炸（基础伤害 × 元素抗性），波及点燃。
+     *
+     * <p>结算后重置命中目标的无敌帧——Ignite 是一次性爆发，不应把周围目标的
+     * 无敌帧借走一整秒，导致玩家随后的普攻被静默丢弃。</p>
+     */
     @Unique
     private static void tcdex$ignite(LivingEntity self, Element type) {
         Level level = self.level();
-        float resistance = ElementManager.getResistance(self, type);
-        float damage = 100.0f * resistance;
-
+        float damage = TCDEX_IGNITE_DAMAGE * ElementManager.getResistance(self, type);
         DamageSource source = self.damageSources().indirectMagic(self, null);
-        for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, self.getBoundingBox().inflate(4.0), e -> e != self && e.isAlive() && !(e instanceof net.minecraft.world.entity.player.Player))) {
+        for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class,
+                self.getBoundingBox().inflate(TCDEX_IGNITE_RADIUS),
+                e -> e != self && e.isAlive() && !(e instanceof Player))) {
             entity.hurt(source, damage);
+            entity.invulnerableTime = 0;
             entity.setSecondsOnFire(3);
         }
 
-        // 演出：爆炸音效 + 粒子
-        level.playSound(null, self.getX(), self.getY(), self.getZ(), SoundEvents.GENERIC_EXPLODE, SoundSource.HOSTILE, 1.0F, 1.0F);
+        level.playSound(null, self.getX(), self.getY(), self.getZ(),
+                SoundEvents.GENERIC_EXPLODE, SoundSource.HOSTILE, 1.0F, 1.0F);
         if (level instanceof ServerLevel serverLevel) {
-            serverLevel.sendParticles(ParticleTypes.EXPLOSION_EMITTER, self.getX(), self.getY() + 0.5, self.getZ(), 1, 0, 0, 0, 0);
+            serverLevel.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
+                    self.getX(), self.getY() + 0.5, self.getZ(), 1, 0, 0, 0, 0);
         }
     }
 }

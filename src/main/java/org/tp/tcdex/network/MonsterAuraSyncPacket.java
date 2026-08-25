@@ -35,7 +35,6 @@ public class MonsterAuraSyncPacket {
     }
 
     public static void handle(MonsterAuraSyncPacket msg, Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() -> ElementAuraHud.onAuraSync(msg.entityId, msg.elementId, msg.aura));
-        ctx.get().setPacketHandled(true);
+        PacketHandler.handleOnClient(ctx, () -> ElementAuraHud.onAuraSync(msg.entityId, msg.elementId, msg.aura));
     }
 }

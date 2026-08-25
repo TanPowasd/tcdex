@@ -6,6 +6,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -14,14 +15,13 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.tp.tcdex.affinity.AffinityResonanceManager;
 import org.tp.tcdex.api.ChainTriggerTime;
-import org.tp.tcdex.api.ITinkersBridge;
+import org.tp.tcdex.api.TcdexTools;
 import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.echo.ElementalEchoManager;
 import org.tp.tcdex.energy.ElementEnergyManager;
 import org.tp.tcdex.transcendence.TranscendenceManager;
 import org.tp.tcdex.element.ElementTraceManager;
 import org.tp.tcdex.element.Element;
-import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 import org.tp.tcdex.mastery.ElementMasteryManager;
 import org.tp.tcdex.light.LightLevelManager;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 连携链核心管理器。
@@ -104,11 +105,19 @@ public final class ChainManager {
     /** 终结技最大发动距离（格）的平方 */
     private static final float FINISHER_MAX_REACH_SQR = 16.0f * 16.0f;
 
+    /** 动作请求最小间隔（tick）：服务端节流，抵御客户端洪泛按键包 */
+    private static final int ACTION_REQUEST_MIN_INTERVAL = 2;
+
     /**
      * 从配置装载连携数值（由 Config.onLoad 调用）。
      *
      * <p>参数依次为：贡献上限、成长期结束、成熟期结束、成长/峰值/衰退谷底倍率、
      * 二档/三档倍率、升格伤害/半径/领域缩放、脱战清空 tick、群体扫描间隔。</p>
+     *
+     * <p><b>时机阶段钳制</b>：成熟期终点必须严格小于链寿命
+     * （{@link #CHAIN_LIFETIME_TICKS}），否则衰退期插值分母 ≤ 0 —— 等于 0 时得到
+     * {@code Infinity}/{@code NaN} 倍率（伤害被 {@code hurt} 静默丢弃），
+     * 大于 0 时倍率反而随链龄升高、越过峰值，风险回报模型彻底反转。</p>
      */
     public static void reloadFromConfig(float contributionCap,
                                         int growthEnd, int maturityEnd,
@@ -117,8 +126,11 @@ public final class ChainManager {
                                         float upgradedDamage, float upgradedRadius, float upgradedAreaScale,
                                         int outOfCombatTicks, int groupScanInterval) {
         CONTRIBUTION_PER_ENTRY_CAP = Math.max(1.0f, contributionCap);
-        MOMENTUM_GROWTH_END = Math.max(20, growthEnd);
-        MOMENTUM_MATURITY_END = Math.max(MOMENTUM_GROWTH_END + 20, maturityEnd);
+        // 成长期至少留出 20 tick 的成熟窗口和 20 tick 的衰退窗口
+        MOMENTUM_GROWTH_END = Math.min(Math.max(20, growthEnd), CHAIN_LIFETIME_TICKS - 40);
+        MOMENTUM_MATURITY_END = Math.min(
+                Math.max(MOMENTUM_GROWTH_END + 20, maturityEnd),
+                CHAIN_LIFETIME_TICKS - 20);
         MOMENTUM_GROWTH_MULT = Math.max(0.05f, growthMult);
         MOMENTUM_PEAK_MULT = Math.max(MOMENTUM_GROWTH_MULT, peakMult);
         MOMENTUM_DECAY_MIN_MULT = Math.max(0.01f, decayMinMult);
@@ -191,24 +203,30 @@ public final class ChainManager {
         data.addElement(element, now, weight);
 
         if (target != null && target != player && target.isAlive()) {
-            data.setFocusTargetEntityId(target.getId());
+            data.setFocusTarget(target.getId(), target.getUUID());
             data.addFocusElement(element, now, weight);
         }
 
         // v2：群体连携扫描节流——高频攻击不再每次都做 AABB 全实体扫描
         if (now >= data.getNextGroupScanTime()) {
-            data.setNextGroupScanTime((int) Math.min(Integer.MAX_VALUE, now + GROUP_SCAN_INTERVAL));
+            data.setNextGroupScanTime(now + GROUP_SCAN_INTERVAL);
             addGroupContribution(player, data);
         }
 
         // 链变化时触发通用元素链反应
-        List<Element> currentElements = new ArrayList<>();
-        for (ChainEntry entry : data.getMainChain()) {
-            if (!currentElements.contains(entry.element())) {
-                currentElements.add(entry.element());
+        GenericChainReactionExecutor.trigger(player, distinctElements(data.getMainChain()),
+                ChainTriggerTime.CHAIN_CHANGE, target);
+    }
+
+    /** 提取链上的不同元素（保持入链顺序） */
+    private static List<Element> distinctElements(List<ChainEntry> chain) {
+        List<Element> elements = new ArrayList<>(chain.size());
+        for (ChainEntry entry : chain) {
+            if (entry.element() != null && !elements.contains(entry.element())) {
+                elements.add(entry.element());
             }
         }
-        GenericChainReactionExecutor.trigger(player, currentElements, ChainTriggerTime.CHAIN_CHANGE, target);
+        return elements;
     }
 
     /**
@@ -228,90 +246,130 @@ public final class ChainManager {
             return false;
         }
 
-        List<ChainEntry> chain = new ArrayList<>(data.getMainChain());
-        if (chain.isEmpty()) {
+        ChainPayload payload = ChainPayload.of(data);
+        if (payload == null) {
             return false;
         }
-
-        List<Element> elements = new ArrayList<>();
-        float totalContribution = 0.0f;
-        for (ChainEntry entry : chain) {
-            totalContribution += entry.contribution();
-            if (!elements.contains(entry.element())) {
-                elements.add(entry.element());
-            }
-        }
-        if (elements.isEmpty()) {
-            return false;
-        }
-
-        // 群体连携溢出：附近敌人身上的元素多样性折算进引爆/终结强度
-        // （战前铺场与群体作战的回报；见 addGroupContribution 与 GROUP_OVERFLOW_* 常量）
-        float groupOverflow = data.getGroupOverflow();
-        totalContribution += groupOverflow * GROUP_OVERFLOW_FACTOR;
-        // v2：满槽溢出使下一次引爆「升格」
-        boolean upgraded = groupOverflow >= OVERFLOW_FULL_THRESHOLD;
 
         Level level = player.level();
         long now = level.getGameTime();
-        Vec3 center = player.position();
-        LivingEntity centerEntity = null;
-        if (data.getFocusTargetEntityId() >= 0) {
-            var focus = level.getEntity(data.getFocusTargetEntityId());
-            if (focus instanceof LivingEntity living && living.isAlive()) {
-                centerEntity = living;
-                center = living.position();
-            }
-        }
+        LivingEntity centerEntity = resolveFocusTarget(player, data);
+        Vec3 center = centerEntity != null ? centerEntity.position() : player.position();
 
-        // v2 风险回报：档位倍率 × 时机（链龄）倍率 × 升格倍率
-        float tierMult = tierMultiplier(elements.size());
+        // v2 风险回报：档位倍率 × 时机（链龄）倍率 × 融合倍率 × 升格倍率
+        float tierMult = tierMultiplier(payload.elementCount());
         Momentum momentum = getMomentum(data, now);
         float fusionMultiplier = getFusionMultiplier(player);
-        float totalDamage = (DETONATE_BASE_DAMAGE + totalContribution * DETONATE_CONTRIBUTION_FACTOR)
-                * fusionMultiplier * tierMult * momentum.multiplier();
-        if (upgraded) {
-            totalDamage *= UPGRADED_DAMAGE_MULT;
-        }
+        float totalDamage = (DETONATE_BASE_DAMAGE + payload.totalContribution() * DETONATE_CONTRIBUTION_FACTOR)
+                * fusionMultiplier * tierMult * momentum.multiplier() * payload.upgradeMultiplier();
         totalDamage = applyDetonateDamageModifiers(player, totalDamage);
-        float overflowRadiusBonus = Math.min(groupOverflow * GROUP_OVERFLOW_RADIUS_PER_POINT, GROUP_OVERFLOW_RADIUS_CAP);
-        if (upgraded) {
-            overflowRadiusBonus += UPGRADED_RADIUS_BONUS;
-        }
-        float detonateRadius = applyDetonateRadiusModifiers(player, DETONATE_RADIUS + overflowRadiusBonus);
+
+        float detonateRadius = applyDetonateRadiusModifiers(player,
+                DETONATE_RADIUS + payload.radiusBonus());
         int buffDuration = applyDetonateBuffModifiers(player, CHAIN_BUFF_DURATION);
         int cooldown = applyDetonateCooldownModifiers(player, DETONATE_COOLDOWN);
 
-        if (elements.size() >= 6) {
-            float cataclysmPerHit = CATACLYSM_BASE_DAMAGE * tierMult * momentum.multiplier()
-                    * fusionMultiplier * (upgraded ? UPGRADED_DAMAGE_MULT : 1.0f);
-            applyCataclysm(level, center, elements, cataclysmPerHit,
-                    upgraded ? UPGRADED_AREA_SCALE : 1.0f, player);
-        } else {
-            applyDetonation(level, center, elements, detonateRadius, totalDamage, player);
-            if (elements.size() >= 4) {
-                ChainAreaManager.spawnStorm(level, center, elements,
-                        upgraded ? UPGRADED_AREA_SCALE : 1.0f, upgraded ? 1.2f : 1.0f);
+        applyChainPayload(level, center, payload, totalDamage, detonateRadius, player);
+        playDetonateFeedback(level, center, payload.elements(), payload.tier(), payload.upgraded());
+        ChainComboEffects.apply(level, center, payload.elements(), player, false);
+
+        sendTierFeedback(player, payload.elementCount(), payload.upgraded());
+        grantFusionResources(player, payload.elements());
+        dispatchChainDetonate(player, payload.elements(), centerEntity);
+        GenericChainReactionExecutor.trigger(player, payload.elements(), ChainTriggerTime.DETONATE, centerEntity);
+
+        consumeChainResources(data, buffDuration, cooldown);
+        return true;
+    }
+
+    /**
+     * 连携结算载荷：从链上一次性抽取「不同元素 / 总贡献 / 群体溢出 / 档位 / 升格」，
+     * 供引爆与终结共用（旧实现两处各自重复这段循环与升格判定，容易漂移）。
+     *
+     * @param elements          链上不同元素（保持入链顺序）
+     * @param totalContribution 总贡献（已折算群体溢出）
+     * @param groupOverflow     原始群体溢出值（用于半径加成）
+     */
+    private record ChainPayload(List<Element> elements, float totalContribution, float groupOverflow) {
+
+        /** 从连携数据构建；链为空返回 null */
+        @Nullable
+        static ChainPayload of(IPlayerChainData data) {
+            List<ChainEntry> chain = data.getMainChain();
+            if (chain.isEmpty()) {
+                return null;
             }
+            List<Element> elements = new ArrayList<>(chain.size());
+            float total = 0.0f;
+            for (ChainEntry entry : chain) {
+                if (entry.element() == null) {
+                    continue;
+                }
+                total += entry.contribution();
+                if (!elements.contains(entry.element())) {
+                    elements.add(entry.element());
+                }
+            }
+            if (elements.isEmpty()) {
+                return null;
+            }
+            // 群体连携溢出：附近敌人身上的元素多样性折算进引爆/终结强度
+            float groupOverflow = data.getGroupOverflow();
+            return new ChainPayload(elements, total + groupOverflow * GROUP_OVERFLOW_FACTOR, groupOverflow);
         }
-        // v2：档位化音效 + 元素螺旋粒子柱（升格追加白闪）
-        playDetonateFeedback(level, center, elements,
-                elements.size() >= 6 ? 3 : elements.size() >= 4 ? 2 : 1, upgraded);
-        ChainComboEffects.apply(level, center, elements, player, false);
 
-        // v2：引爆反馈弹字（档位名 + 升格标记）
-        sendTierFeedback(player, elements.size(), upgraded);
-        grantFusionResources(player, elements);
-        dispatchChainDetonate(player, elements, centerEntity);
-        GenericChainReactionExecutor.trigger(player, elements, ChainTriggerTime.DETONATE, centerEntity);
+        int elementCount() {
+            return elements.size();
+        }
 
-        // 清空资源、施加增益、进入自然冷却
+        /** 连携档位：1–3 元素=I，4–5=II，6+=III */
+        int tier() {
+            return chainTier(elementCount());
+        }
+
+        /** 群体溢出满槽 → 下一次引爆「升格」 */
+        boolean upgraded() {
+            return groupOverflow >= OVERFLOW_FULL_THRESHOLD;
+        }
+
+        float upgradeMultiplier() {
+            return upgraded() ? UPGRADED_DAMAGE_MULT : 1.0f;
+        }
+
+        float areaScale() {
+            return upgraded() ? UPGRADED_AREA_SCALE : 1.0f;
+        }
+
+        /** 溢出带来的半径加成（封顶）+ 升格追加 */
+        float radiusBonus() {
+            float bonus = Math.min(groupOverflow * GROUP_OVERFLOW_RADIUS_PER_POINT, GROUP_OVERFLOW_RADIUS_CAP);
+            return bonus + (upgraded() ? UPGRADED_RADIUS_BONUS : 0.0f);
+        }
+    }
+
+    /**
+     * 统一施加连携范围效果：III 档走原命崩解，其余走引爆（II 档追加元素风暴）。
+     */
+    private static void applyChainPayload(Level level, Vec3 center, ChainPayload payload,
+                                          float totalDamage, float radius, Player player) {
+        if (payload.tier() >= 3) {
+            applyCataclysm(level, center, payload.elements(), totalDamage, payload.areaScale(), player);
+            return;
+        }
+        applyDetonation(level, center, payload.elements(), radius, totalDamage, player);
+        if (payload.tier() >= 2) {
+            ChainAreaManager.spawnStorm(level, center, payload.elements(),
+                    payload.areaScale(), payload.upgraded() ? 1.2f : 1.0f);
+        }
+    }
+
+    /** 引爆/终结后统一清空连携资源并进入冷却 */
+    private static void consumeChainResources(IPlayerChainData data, int buffDuration, int cooldown) {
         data.clearMainChain();
         data.clearFocusChain();
         data.setGroupOverflow(0.0f);
         data.setChainBuffTicks(buffDuration);
         data.setDetonateCooldown(cooldown);
-        return true;
     }
 
     /** 档位倍率：1–3 元素 ×1.0，4–5 ×TIER_2_MULT，6+ ×TIER_3_MULT */
@@ -348,17 +406,20 @@ public final class ChainManager {
         for (ChainEntry entry : chain) {
             oldest = Math.min(oldest, entry.lastUsedTime());
         }
-        int ageMax = (int) Math.max(0, now - oldest);
+        int ageMax = (int) Math.max(0, Math.min(Integer.MAX_VALUE, now - oldest));
         if (ageMax <= MOMENTUM_GROWTH_END) {
             return new Momentum(MomentumPhase.GROWTH, MOMENTUM_GROWTH_MULT, ageMax);
         }
         if (ageMax <= MOMENTUM_MATURITY_END) {
-            float t = (ageMax - MOMENTUM_GROWTH_END) / (float) (MOMENTUM_MATURITY_END - MOMENTUM_GROWTH_END);
+            float span = Math.max(1, MOMENTUM_MATURITY_END - MOMENTUM_GROWTH_END);
+            float t = (ageMax - MOMENTUM_GROWTH_END) / span;
             return new Momentum(MomentumPhase.MATURITY,
                     MOMENTUM_GROWTH_MULT + (MOMENTUM_PEAK_MULT - MOMENTUM_GROWTH_MULT) * t, ageMax);
         }
-        float t = Math.min(1.0f, (ageMax - MOMENTUM_MATURITY_END)
-                / (float) (CHAIN_LIFETIME_TICKS - MOMENTUM_MATURITY_END));
+        // 衰退期：分母恒 ≥ 1（reloadFromConfig 已保证 maturityEnd < 链寿命，此处再兜底一层，
+        // 避免任何路径产出 Infinity/NaN 倍率——NaN 伤害会被 hurt 静默丢弃）
+        float declineSpan = Math.max(1, CHAIN_LIFETIME_TICKS - MOMENTUM_MATURITY_END);
+        float t = Math.min(1.0f, (ageMax - MOMENTUM_MATURITY_END) / declineSpan);
         return new Momentum(MomentumPhase.DECLINE,
                 MOMENTUM_PEAK_MULT + (MOMENTUM_DECAY_MIN_MULT - MOMENTUM_PEAK_MULT) * t, ageMax);
     }
@@ -366,20 +427,22 @@ public final class ChainManager {
     /**
      * 普通连携引爆：混合伤害 + 元素扩散。
      *
-     * <p>v2：对每个目标<b>单次结算</b>总伤害（多元素逐次 hurt 会被无敌帧吞掉后续伤害）；
-     * 使用元素伤害源（与组合效果一致）；应用攻击者光等差修正（与终结技一致，
-     * 旧实现只有终结技吃光等——行为不一致）。演出反馈统一由调用方 {@link #playDetonateFeedback} 处理。</p>
+     * <p>对每个目标<b>单次结算</b>总伤害——多元素逐次 {@code hurt} 会被无敌帧吞掉后续伤害，
+     * 且旧实现把总伤害 <b>除以元素数量</b>（{@code totalDamage / elements.size()}），
+     * 于是「链上元素越多、单体伤害越低」，与档位倍率的设计意图完全相反。
+     * 现在总伤害直接结算，多元素的收益体现在档位倍率与元素印记数量上。</p>
+     *
+     * <p>结算后重置无敌帧：引爆是玩家主动技能，不应把目标的无敌帧「借走」
+     * 导致随后的普攻/队友伤害被静默丢弃。</p>
      */
     private static void applyDetonation(Level level, Vec3 center, List<Element> elements,
                                         float radius, float totalDamage, @Nullable Player player) {
         AABB box = new AABB(center, center).inflate(radius);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e.isAlive() && !(e instanceof Player))) {
-            float lightMult = LightLevelManager.getDealtDamageMultiplier(
-                    LightLevelManager.getPlayerAttackLightLevel(player),
-                    LightLevelManager.getMonsterLightLevel(target));
-            float damage = Math.max(1.0f, totalDamage / elements.size()) * lightMult;
-            target.hurt(ModDamageSources.element(player, elements.get(0)), damage);
+            float damage = Math.max(1.0f, totalDamage * dealtLightMultiplier(player, target));
+            target.hurt(elementSource(player, target, elements), damage);
+            target.invulnerableTime = 0;
             for (Element element : elements) {
                 IElementalEntity.of(target).addElementState(element, DIFFUSION_STACKS, DIFFUSION_DURATION);
             }
@@ -388,33 +451,46 @@ public final class ChainManager {
         if (level instanceof ServerLevel serverLevel) {
             for (Element element : elements) {
                 ElementTraceManager.spawn(serverLevel, BlockPos.containing(center), element,
-                        org.tp.tcdex.element.ElementTraceManager.DEFAULT_DURATION);
+                        ElementTraceManager.DEFAULT_DURATION);
             }
         }
     }
 
     /** 原命崩解：大范围全元素爆发 + 清除残响 + 生成原命裂隙 */
     private static void applyCataclysm(Level level, Vec3 center, List<Element> elements,
-                                       float perHitDamage, float areaDurationScale, @Nullable Player player) {
+                                       float totalDamage, float areaDurationScale, @Nullable Player player) {
         AABB box = new AABB(center, center).inflate(CATACLYSM_RADIUS);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e.isAlive() && !(e instanceof Player))) {
-            float lightMult = player != null
-                    ? LightLevelManager.getDealtDamageMultiplier(
-                            LightLevelManager.getPlayerAttackLightLevel(player),
-                            LightLevelManager.getMonsterLightLevel(target))
-                    : 1.0f;
-            // 单次结算总伤害（逐元素 hurt 会被无敌帧吞掉后续伤害），元素印记照常逐个施加
-            float total = Math.max(elements.size(), perHitDamage * lightMult * elements.size());
-            target.hurt(player != null
-                    ? ModDamageSources.element(player, elements.get(0))
-                    : target.damageSources().magic(), total);
+            // 崩解在总伤害之上再按元素数量加成（III 档的「全元素齐发」语义）
+            float damage = Math.max(elements.size(),
+                    (totalDamage + CATACLYSM_BASE_DAMAGE * elements.size())
+                            * dealtLightMultiplier(player, target));
+            target.hurt(elementSource(player, target, elements), damage);
+            target.invulnerableTime = 0;
             for (Element element : elements) {
                 IElementalEntity.of(target).addElementState(element, DIFFUSION_STACKS, DIFFUSION_DURATION);
             }
         }
         ElementalEchoManager.clearNear(level, BlockPos.containing(center), CATACLYSM_RADIUS);
         ChainAreaManager.spawnRift(level, center, elements, areaDurationScale, 1.0f);
+    }
+
+    /** 光等差伤害修正（无玩家来源时为 1.0） */
+    private static float dealtLightMultiplier(@Nullable Player player, LivingEntity target) {
+        if (player == null) {
+            return 1.0f;
+        }
+        return LightLevelManager.getDealtDamageMultiplier(
+                LightLevelManager.getPlayerAttackLightLevel(player),
+                LightLevelManager.getMonsterLightLevel(target));
+    }
+
+    /** 连携伤害源：有玩家来源用首个链元素的元素伤害，否则退回魔法伤害 */
+    private static DamageSource elementSource(@Nullable Player player, LivingEntity target, List<Element> elements) {
+        return player != null && !elements.isEmpty()
+                ? ModDamageSources.element(player, elements.get(0))
+                : target.damageSources().magic();
     }
 
     /**
@@ -505,95 +581,50 @@ public final class ChainManager {
         }
     }
 
-   
-    // ===== 匠魂词条 Hook 派发 =====
+    // ===== 匠魂词条 Hook 派发（统一走 TcdexTools 折叠，不再逐个重复样板） =====
 
     private static float applyChainContributionModifiers(Player player, Element element,
                                                          ElementActionType actionType, float contribution) {
-        if (!TinkersBridgeHolder.isAvailable()) {
-            return contribution;
-        }
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) {
-                contribution = bridge.modifyChainContribution(stack, element, actionType, contribution);
-            }
-        }
-        return contribution;
+        return TcdexTools.foldHeldFloat(player, contribution,
+                (bridge, tool, value) -> bridge.modifyChainContribution(tool, element, actionType, value));
     }
 
     private static float applyDetonateDamageModifiers(Player player, float damage) {
-        if (!TinkersBridgeHolder.isAvailable()) return damage;
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) damage = bridge.modifyDetonateDamage(stack, damage);
-        }
-        return damage;
+        return TcdexTools.foldHeldFloat(player, damage,
+                (bridge, tool, value) -> bridge.modifyDetonateDamage(tool, value));
     }
 
     private static float applyDetonateRadiusModifiers(Player player, float radius) {
-        if (!TinkersBridgeHolder.isAvailable()) return radius;
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) radius = bridge.modifyDetonateRadius(stack, radius);
-        }
-        return radius;
+        return TcdexTools.foldHeldFloat(player, radius,
+                (bridge, tool, value) -> bridge.modifyDetonateRadius(tool, value));
     }
 
     private static int applyDetonateCooldownModifiers(Player player, int cooldown) {
-        if (!TinkersBridgeHolder.isAvailable()) return cooldown;
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) cooldown = bridge.modifyDetonateCooldown(stack, cooldown);
-        }
-        return cooldown;
+        return TcdexTools.foldHeldInt(player, cooldown,
+                (bridge, tool, value) -> bridge.modifyDetonateCooldown(tool, value));
     }
 
     private static int applyDetonateBuffModifiers(Player player, int duration) {
-        if (!TinkersBridgeHolder.isAvailable()) return duration;
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) duration = bridge.modifyDetonateBuffDuration(stack, duration);
-        }
-        return duration;
+        return TcdexTools.foldHeldInt(player, duration,
+                (bridge, tool, value) -> bridge.modifyDetonateBuffDuration(tool, value));
     }
 
     private static float applyFinisherDamageModifiers(Player player, float damage) {
-        if (!TinkersBridgeHolder.isAvailable()) return damage;
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) damage = bridge.modifyFinisherDamage(stack, damage);
-        }
-        return damage;
+        return TcdexTools.foldHeldFloat(player, damage,
+                (bridge, tool, value) -> bridge.modifyFinisherDamage(tool, value));
     }
 
     private static float applyFinisherRadiusModifiers(Player player, float radius) {
-        if (!TinkersBridgeHolder.isAvailable()) return radius;
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) radius = bridge.modifyFinisherRadius(stack, radius);
-        }
-        return radius;
+        return TcdexTools.foldHeldFloat(player, radius,
+                (bridge, tool, value) -> bridge.modifyFinisherRadius(tool, value));
     }
 
     private static void dispatchChainDetonate(Player player, List<Element> elements, @Nullable LivingEntity center) {
-        if (!TinkersBridgeHolder.isAvailable()) return;
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) {
-                bridge.onChainDetonate(stack, player, elements, center);
-            }
-        }
+        TcdexTools.dispatchHeld(player, (bridge, tool) -> bridge.onChainDetonate(tool, player, elements, center));
     }
 
     private static void dispatchChainFinisher(Player player, LivingEntity target, List<Element> elements) {
-        if (!TinkersBridgeHolder.isAvailable()) return;
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) {
-                bridge.onChainFinisher(stack, player, target, elements);
-            }
-        }
+        TcdexTools.dispatchHeld(player, (bridge, tool) -> bridge.onChainFinisher(tool, player, target, elements));
     }
 
     /** 计算连携/终结与元素能量、超越融合后的伤害倍率 */
@@ -615,20 +646,35 @@ public final class ChainManager {
         TranscendenceManager.gainEnergy(player, representative, 2.0f, 2.0f, 1.0f);
     }
 
-    /** 处理客户端发来的连携按键动作 */
+    /**
+     * 处理客户端发来的连携按键动作。
+     *
+     * <p><b>服务端节流</b>：恶意/卡顿客户端可能每 tick 洪泛按键包；每次失败的
+     * 引爆尝试都要做一次实体解析，成功的还会反哺元素/超越能量。这里按
+     * {@link #ACTION_REQUEST_MIN_INTERVAL} 限制请求频率，把权威留在服务端。</p>
+     */
     public static boolean handleAction(Player player, ChainActionType action) {
-        if (player.level().isClientSide) {
+        if (player.level().isClientSide || action == null) {
             return false;
         }
+        IPlayerChainData data = PlayerChainCapability.get(player).orElse(null);
+        if (data == null) {
+            return false;
+        }
+        long now = player.level().getGameTime();
+        long last = data.getLastActionRequestTime();
+        if (last != IPlayerChainData.ACTION_NEVER && now - last < ACTION_REQUEST_MIN_INTERVAL) {
+            return false;
+        }
+        data.setLastActionRequestTime(now);
+
         return switch (action) {
             case DETONATE -> tryDetonate(player);
             case FINISHER -> {
-                IPlayerChainData data = PlayerChainCapability.get(player).orElse(null);
                 LivingEntity target = resolveFocusTarget(player, data);
                 yield target != null && tryFinisher(player, target);
             }
             case SMART -> {
-                IPlayerChainData data = PlayerChainCapability.get(player).orElse(null);
                 LivingEntity target = resolveFocusTarget(player, data);
                 if (target != null && IElementalEntity.of(target).isBroken()) {
                     yield tryFinisher(player, target);
@@ -641,8 +687,9 @@ public final class ChainManager {
     /**
      * 尝试对破绽目标发动命定终结技。
      *
-     * <p>要求目标处于破绽状态；根据连携中不同元素数量决定普通终结、
-     * 元素风暴或原命崩解，并清空连携资源。</p>
+     * <p>要求目标处于破绽状态；伤害与范围结算与引爆共用
+     * {@link ChainPayload}（档位 × 时机 × 融合 × 升格），终结额外享受
+     * 双倍基础伤害与 +1 半径，并按破绽来源元素执行专属终结形态。</p>
      */
     public static boolean tryFinisher(Player player, LivingEntity target) {
         if (player.level().isClientSide || target == null || target instanceof Player || !target.isAlive()) {
@@ -655,76 +702,42 @@ public final class ChainManager {
         if (data == null || !data.isChainActive() || data.getDetonateCooldown() > 0) {
             return false;
         }
-
-        List<ChainEntry> chain = new ArrayList<>(data.getMainChain());
-        List<Element> elements = new ArrayList<>();
-        float totalContribution = 0.0f;
-        for (ChainEntry entry : chain) {
-            totalContribution += entry.contribution();
-            if (!elements.contains(entry.element())) {
-                elements.add(entry.element());
-            }
-        }
-        if (elements.isEmpty()) {
+        ChainPayload payload = ChainPayload.of(data);
+        if (payload == null) {
             return false;
         }
-
-        // 群体连携溢出：附近敌人身上的元素多样性折算进引爆/终结强度
-        // （战前铺场与群体作战的回报；见 addGroupContribution 与 GROUP_OVERFLOW_* 常量）
-        float groupOverflow = data.getGroupOverflow();
-        totalContribution += groupOverflow * GROUP_OVERFLOW_FACTOR;
-        boolean upgraded = groupOverflow >= OVERFLOW_FULL_THRESHOLD;
 
         Level level = player.level();
         long now = level.getGameTime();
         Vec3 center = target.position();
 
-        // v2 风险回报：档位 × 时机 × 升格；光等差修正由 applyDetonation 按目标统一结算
-        float tierMult = tierMultiplier(elements.size());
+        float tierMult = tierMultiplier(payload.elementCount());
         Momentum momentum = getMomentum(data, now);
-        float finisherDamage = (DETONATE_BASE_DAMAGE * 2.0f + totalContribution * DETONATE_CONTRIBUTION_FACTOR)
-                * getFusionMultiplier(player) * tierMult * momentum.multiplier();
-        if (upgraded) {
-            finisherDamage *= UPGRADED_DAMAGE_MULT;
-        }
+        float finisherDamage = (DETONATE_BASE_DAMAGE * 2.0f
+                + payload.totalContribution() * DETONATE_CONTRIBUTION_FACTOR)
+                * getFusionMultiplier(player) * tierMult * momentum.multiplier() * payload.upgradeMultiplier();
         finisherDamage = applyFinisherDamageModifiers(player, finisherDamage);
-        float finisherOverflowRadius = Math.min(groupOverflow * GROUP_OVERFLOW_RADIUS_PER_POINT, GROUP_OVERFLOW_RADIUS_CAP);
-        if (upgraded) {
-            finisherOverflowRadius += UPGRADED_RADIUS_BONUS;
-        }
-        float finisherRadius = applyFinisherRadiusModifiers(player, DETONATE_RADIUS + 1.0f + finisherOverflowRadius);
+        float finisherRadius = applyFinisherRadiusModifiers(player,
+                DETONATE_RADIUS + 1.0f + payload.radiusBonus());
 
-        // 以破绽目标为核心造成终结伤害与范围效果
-        applyDetonation(level, center, elements, finisherRadius, finisherDamage, player);
-        if (elements.size() >= 6) {
-            float cataclysmPerHit = CATACLYSM_BASE_DAMAGE * tierMult * momentum.multiplier()
-                    * getFusionMultiplier(player) * (upgraded ? UPGRADED_DAMAGE_MULT : 1.0f);
-            applyCataclysm(level, center, elements, cataclysmPerHit,
-                    upgraded ? UPGRADED_AREA_SCALE : 1.0f, player);
-        } else if (elements.size() >= 4) {
-            ChainAreaManager.spawnStorm(level, center, elements,
-                    upgraded ? UPGRADED_AREA_SCALE : 1.0f, upgraded ? 1.2f : 1.0f);
-        }
-        playDetonateFeedback(level, center, elements,
-                elements.size() >= 6 ? 3 : elements.size() >= 4 ? 2 : 1, upgraded);
-        ChainComboEffects.apply(level, center, elements, player, true);
+        // 以破绽目标为核心结算终结伤害与范围效果（与引爆共用同一条管线）
+        applyChainPayload(level, center, payload, finisherDamage, finisherRadius, player);
+        playDetonateFeedback(level, center, payload.elements(), payload.tier(), payload.upgraded());
+        ChainComboEffects.apply(level, center, payload.elements(), player, true);
 
-        // v2：按破绽类型执行专属终结演出/效果，并弹字反馈
+        // 按破绽类型执行专属终结演出/效果，并弹字反馈
         Element breakSource = IElementalEntity.of(target).getBreakSource();
-        BreakFinisherRegistry.execute(level, player, target, elements, breakSource);
-        sendFinisherFeedback(player, breakSource, elements);
+        BreakFinisherRegistry.execute(level, player, target, payload.elements(), breakSource);
+        sendFinisherFeedback(player, breakSource, payload.elements());
 
         // 终结后消耗破绽窗口
-        dispatchChainFinisher(player, target, elements);
-        GenericChainReactionExecutor.trigger(player, elements, ChainTriggerTime.FINISHER, target);
+        grantFusionResources(player, payload.elements());
+        dispatchChainFinisher(player, target, payload.elements());
+        GenericChainReactionExecutor.trigger(player, payload.elements(), ChainTriggerTime.FINISHER, target);
         IElementalEntity.of(target).setBreakTicks(0);
         IElementalEntity.of(target).resetImbalance();
 
-        data.clearMainChain();
-        data.clearFocusChain();
-        data.setGroupOverflow(0.0f);
-        data.setChainBuffTicks(CHAIN_BUFF_DURATION);
-        data.setDetonateCooldown(DETONATE_COOLDOWN);
+        consumeChainResources(data, CHAIN_BUFF_DURATION, DETONATE_COOLDOWN);
         return true;
     }
 
@@ -805,21 +818,27 @@ public final class ChainManager {
     }
 
     /**
-     * 解析当前焦点目标（供智能键/终结键使用）。
+     * 解析当前焦点目标（供智能键/终结键与引爆中心使用）。
      *
-     * <p>v2：校验存活、未移除且在终结技发动距离内——旧实现会对手持的
-     * 死亡/超远焦点目标照常尝试终结。</p>
+     * <p>校验四项：存活、未移除、在终结技发动距离内、<b>UUID 与记录一致</b>。
+     * 最后一项不可省：Minecraft 会复用实体 id，玩家死亡/目标死亡后陈旧 id
+     * 可能解析到一个毫不相关的新生怪物并对其发动终结技。</p>
      */
     @Nullable
     private static LivingEntity resolveFocusTarget(Player player, @Nullable IPlayerChainData data) {
-        if (data == null || data.getFocusTargetEntityId() < 0) {
+        if (data == null || data.getFocusTargetEntityId() == IPlayerChainData.NO_FOCUS) {
             return null;
         }
-        if (player.level().getEntity(data.getFocusTargetEntityId()) instanceof LivingEntity living
-                && living.isAlive() && !living.isRemoved()
-                && living.distanceToSqr(player) <= FINISHER_MAX_REACH_SQR) {
-            return living;
+        if (!(player.level().getEntity(data.getFocusTargetEntityId()) instanceof LivingEntity living)) {
+            return null;
         }
-        return null;
+        UUID expected = data.getFocusTargetUuid();
+        if (expected != null && !expected.equals(living.getUUID())) {
+            return null; // 实体 id 已被复用，记录失效
+        }
+        if (!living.isAlive() || living.isRemoved() || living instanceof Player) {
+            return null;
+        }
+        return living.distanceToSqr(player) <= FINISHER_MAX_REACH_SQR ? living : null;
     }
 }

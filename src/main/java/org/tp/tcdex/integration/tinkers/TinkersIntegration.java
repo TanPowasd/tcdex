@@ -3,8 +3,7 @@ package org.tp.tcdex.integration.tinkers;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.IEventBus;
 import org.tp.tcdex.api.ITcdexIntegration;
-import org.tp.tcdex.integration.tinkers.TinkersBridge;
-import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
+import org.tp.tcdex.api.TcdexTools;
 import org.tp.tcdex.integration.tinkers.event.TcdexHookEvents;
 import org.tp.tcdex.integration.tinkers.event.WarBannerEvents;
 import org.tp.tcdex.integration.tinkers.modifier.ModifierExclusivity;
@@ -38,8 +37,8 @@ public class TinkersIntegration implements ITcdexIntegration {
 
     @Override
     public void init(IEventBus modEventBus) {
-        // 注册桥接实现
-        TinkersBridgeHolder.set(new TinkersBridge());
+        // 注册桥接实现：核心侧只认 api.TcdexTools，此处是唯一注入点
+        TcdexTools.set(new TinkersBridge());
 
         // 词条互斥关系（元素充能 ↔ 棱镜共鸣等）
         ModifierExclusivity.registerAll();

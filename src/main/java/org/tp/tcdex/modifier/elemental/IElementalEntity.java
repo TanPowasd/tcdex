@@ -56,11 +56,18 @@ public interface IElementalEntity extends ElementStateHolder, ElementShieldHolde
      */
     float consumeAura(Element type, float amount);
 
-    /** 获取某元素最近一次参与反应的世界时间（gameTime，0 = 从未参与） */
-    long getLastReactionTime(Element type);
+    /**
+     * 获取某元素与指定对手元素上次成功反应的世界时间（gameTime，0 = 从未反应）。
+     *
+     * <p>反应冷却按<b>元素对</b>记录：同一附着元素上的不同反应各自独立冷却。</p>
+     */
+    long getReactionTime(Element type, Element other);
 
-    /** 记录某元素最近一次参与反应的世界时间 */
-    void markReaction(Element type, long gameTime);
+    /** 记录某元素对的反应时间（双向写入） */
+    void markReaction(Element type, Element other, long gameTime);
+
+    /** 获取某元素最近一次参与任意反应的世界时间（gameTime，0 = 从未参与） */
+    long getLastReactionTime(Element type);
 
     // ===== 破绽/失衡（原创战斗机制） =====
 

@@ -2,41 +2,51 @@ package org.tp.tcdex.reaction;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.network.PacketDistributor;
 import org.tp.tcdex.affinity.AffinityResonanceManager;
-import org.tp.tcdex.api.ITinkersBridge;
-import org.tp.tcdex.element.ElementTraceManager;
+import org.tp.tcdex.api.TcdexTools;
+import org.tp.tcdex.chain.ElementActionType;
+import org.tp.tcdex.chain.ElementCombatEvents;
+import org.tp.tcdex.debug.TcdexDebug;
 import org.tp.tcdex.element.Element;
-import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
+import org.tp.tcdex.element.ElementTraceManager;
+import org.tp.tcdex.element.Elements;
 import org.tp.tcdex.mastery.ElementMasteryManager;
 import org.tp.tcdex.mastery.ElementalMasteryManager;
 import org.tp.tcdex.modifier.elemental.ElementStatus;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
-import org.tp.tcdex.chain.ElementActionType;
-import org.tp.tcdex.chain.ElementCombatEvents;
-import org.tp.tcdex.debug.TcdexDebug;
-import org.tp.tcdex.player.reaction.PlayerReactionModifiersCapability;
 import org.tp.tcdex.network.PacketHandler;
 import org.tp.tcdex.network.WorldFloatingTextPacket;
+import org.tp.tcdex.player.reaction.PlayerReactionModifiersCapability;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import org.tp.tcdex.element.Elements;
 
 /**
  * 元素反应核心引擎。
  *
- * <p>负责反应条件检查、数值调整、附着消耗、模块执行与 Hook 回调。
+ * <p>职责：候选筛选 → 优先级排序 → 数值管线 → 条件校验 → 资源消耗 → 模块执行 → Hook 回调。
  * Forge 事件入口见 {@link ElementReactionEvents}，外部 mod 可直接调用
  * {@link #tryTriggerReaction} / {@link #triggerReaction}。</p>
+ *
+ * <p><b>本轮修复要点</b>：
+ * <ul>
+ *   <li>反应冷却按<b>元素对</b>计（旧实现共享附着元素的单一时间戳，
+ *       导致「冰影+烈日融化」把「冰影+电能聚导体」一起锁住，各反应自身的
+ *       cooldown 配置基本失效）；</li>
+ *   <li>{@code chainDepth} 真正作为<b>剩余连锁次数</b>逐级递减（旧实现只当布尔用，
+ *       任何 chainDepth&gt;0 的反应都会一路链到全局上限 8）；</li>
+ *   <li>催化剂消耗<b>先校验后扣除</b>（旧实现边扣边校验，中途失败会白吃催化剂附着）；</li>
+ *   <li>数值管线抽成 {@link ReactionScalar}，取代两份各 60 行的
+ *       {@code new ElementReaction(...)} 重建副本。</li>
+ * </ul></p>
  */
 public final class ElementReactionEngine {
 
@@ -47,14 +57,11 @@ public final class ElementReactionEngine {
     /** 岚流通用扩散冷却 */
     private static final int DEFAULT_DIFFUSION_COOLDOWN = 40;
 
-    /** 元素反应总开关（配置 elementReactionsEnabled） */
-    private static boolean enabled = true;
-
-    /** 反应链最大深度（防止递归失控） */
+    /** 反应链硬上限（防止自定义反应互相连锁失控） */
     private static final int MAX_CHAIN_DEPTH = 8;
 
-    /** 当前反应嵌套深度，用于支持有限反应链 */
-    private static final ThreadLocal<Integer> REACTION_DEPTH = ThreadLocal.withInitial(() -> 0);
+    /** 元素反应总开关（配置 elementReactionsEnabled） */
+    private static boolean enabled = true;
 
     private ElementReactionEngine() {
     }
@@ -67,6 +74,8 @@ public final class ElementReactionEngine {
         enabled = value;
     }
 
+    // ===== 对外入口 =====
+
     /**
      * 尝试触发一次元素反应。
      *
@@ -75,64 +84,7 @@ public final class ElementReactionEngine {
      * @param source  攻击者/施法者，可为 null
      */
     public static void tryTriggerReaction(LivingEntity target, Element trigger, @Nullable LivingEntity source) {
-        Level level = target.level();
-        if (!enabled || level.isClientSide || trigger == null) {
-            return;
-        }
-        IElementalEntity data = IElementalEntity.of(target);
-        List<ReactionCandidate> candidates = new ArrayList<>();
-
-        if (Elements.MISTFLOW.equals(trigger)) {
-            // 岚流扩散：岚流触发任意已有元素附着，把该元素扩散给周围敌人。
-            // 优先使用注册表中已有的扩散反应；没有显式定义时使用通用扩散反应。
-            for (Map.Entry<Element, ElementStatus> entry : data.getAllElementStates().entrySet()) {
-                Element aura = entry.getKey();
-                ElementStatus status = entry.getValue();
-                if (Elements.MISTFLOW.equals(aura) || status.aura <= 0) {
-                    continue;
-                }
-                ElementReaction reaction = ElementReactionRegistry.find(aura, Elements.MISTFLOW);
-                if (reaction == null) {
-                    reaction = new ElementReaction(
-                            aura, Elements.MISTFLOW, null, ReactionType.DIFFUSION,
-                            DEFAULT_DIFFUSION_COST, DEFAULT_DIFFUSION_COOLDOWN, 0,
-                            DEFAULT_DIFFUSION_RADIUS, 0.0f, 0.0f, null, 0, 0);
-                }
-                candidates.add(new ReactionCandidate(aura, reaction));
-            }
-        } else {
-            // 普通反应：查找目标已有元素 aura + 本次触发元素 trigger
-            for (Map.Entry<Element, ElementStatus> entry : data.getAllElementStates().entrySet()) {
-                Element aura = entry.getKey();
-                ElementStatus status = entry.getValue();
-                if (aura.equals(trigger) || status.aura <= 0) {
-                    continue;
-                }
-                ElementReaction reaction = ElementReactionRegistry.find(aura, trigger);
-                if (reaction == null) {
-                    continue;
-                }
-                candidates.add(new ReactionCandidate(aura, reaction));
-            }
-        }
-
-        // 按优先级从高到低选择；同优先级时优先选择附着量更高的元素。
-        candidates.sort((a, b) -> {
-            int byPriority = Integer.compare(b.reaction.getPriority(), a.reaction.getPriority());
-            if (byPriority != 0) {
-                return byPriority;
-            }
-            return Float.compare(data.getAura(b.aura), data.getAura(a.aura));
-        });
-
-        for (ReactionCandidate candidate : candidates) {
-            if (executeReaction(target, candidate.aura, trigger, candidate.reaction, source)) {
-                return;
-            }
-        }
-    }
-
-    private record ReactionCandidate(Element aura, ElementReaction reaction) {
+        tryTriggerReaction(target, trigger, source, MAX_CHAIN_DEPTH);
     }
 
     /**
@@ -141,260 +93,325 @@ public final class ElementReactionEngine {
      * @return 是否成功触发
      */
     public static boolean triggerReaction(LivingEntity target, ElementReaction reaction, @Nullable LivingEntity source) {
-        if (!enabled || target.level().isClientSide || reaction == null) {
+        if (!enabled || reaction == null || target.level().isClientSide) {
             return false;
         }
-        return executeReaction(target, reaction.getAuraElement(), reaction.getTriggerElement(), reaction, source);
+        return executeReaction(target, reaction.getAuraElement(), reaction.getTriggerElement(),
+                reaction, source, MAX_CHAIN_DEPTH);
     }
+
+    // ===== 候选筛选 =====
+
+    /**
+     * 尝试触发反应，带剩余链深度。
+     *
+     * @param remainingDepth 允许的剩余连锁次数；&le;0 时不再触发
+     */
+    private static void tryTriggerReaction(LivingEntity target, Element trigger,
+                                          @Nullable LivingEntity source, int remainingDepth) {
+        if (!enabled || trigger == null || remainingDepth <= 0 || target.level().isClientSide) {
+            return;
+        }
+        IElementalEntity data = IElementalEntity.of(target);
+        List<ReactionCandidate> candidates = collectCandidates(data, trigger);
+        if (candidates.isEmpty()) {
+            return;
+        }
+        // 优先级从高到低；同优先级时优先消耗附着量更高的元素
+        candidates.sort((a, b) -> {
+            int byPriority = Integer.compare(b.reaction().getPriority(), a.reaction().getPriority());
+            return byPriority != 0 ? byPriority : Float.compare(data.getAura(b.aura()), data.getAura(a.aura()));
+        });
+        for (ReactionCandidate candidate : candidates) {
+            if (executeReaction(target, candidate.aura(), trigger, candidate.reaction(), source, remainingDepth)) {
+                return; // 一次触发只结算一条反应
+            }
+        }
+    }
+
+    /** 收集目标身上所有可与 trigger 反应的候选（岚流走通用扩散兜底） */
+    private static List<ReactionCandidate> collectCandidates(IElementalEntity data, Element trigger) {
+        List<ReactionCandidate> candidates = new ArrayList<>();
+        boolean mistflow = Elements.MISTFLOW.equals(trigger);
+        for (Map.Entry<Element, ElementStatus> entry : data.getAllElementStates().entrySet()) {
+            Element aura = entry.getKey();
+            if (aura == null || aura.equals(trigger) || entry.getValue().aura <= 0) {
+                continue;
+            }
+            ElementReaction reaction = ElementReactionRegistry.find(aura, trigger);
+            if (reaction == null && mistflow) {
+                // 岚流扩散兜底：任何未显式定义扩散反应的元素也能被岚流扩散出去
+                reaction = new ElementReaction(
+                        aura, Elements.MISTFLOW, null, ReactionType.DIFFUSION,
+                        DEFAULT_DIFFUSION_COST, DEFAULT_DIFFUSION_COOLDOWN, 0,
+                        DEFAULT_DIFFUSION_RADIUS, 0.0f, 0.0f, null, 0, 0);
+            }
+            if (reaction != null) {
+                candidates.add(new ReactionCandidate(aura, reaction));
+            }
+        }
+        return candidates;
+    }
+
+    private record ReactionCandidate(Element aura, ElementReaction reaction) {
+    }
+
+    // ===== 执行管线 =====
 
     /**
      * 统一的反应执行管线。
      *
-     * <p>所有入口最终都经过这里：调整数值 → 模块条件检查 → 玩家词条检查 →
-     * 催化剂/附着消耗 → 模块效果 → 附加元素 → REACTION Hook 回调。</p>
+     * <p>顺序（每一步的先后都有原因，改动前请确认）：
+     * <ol>
+     *   <li>基础校验（元素合法、目标有附着）；</li>
+     *   <li>数值管线（词条 / 催化 / 精通 / 共鸣）→ effective；</li>
+     *   <li>模块条件与模块级数值调整；</li>
+     *   <li>冷却、最小附着、来源限制、玩家词条——<b>全部在消耗资源之前</b>；</li>
+     *   <li>催化剂「先全量校验、再统一扣除」，保证失败不吃资源；</li>
+     *   <li>消耗附着 → 记录冷却 → 执行模块 → 附加元素 → 经验/演出 → Hook；</li>
+     *   <li>按剩余深度递归连锁。</li>
+     * </ol></p>
      */
     private static boolean executeReaction(LivingEntity target, Element aura, Element trigger,
-                                           ElementReaction reaction, @Nullable LivingEntity source) {
-        if (aura == null || trigger == null || aura.equals(trigger) || REACTION_DEPTH.get() >= MAX_CHAIN_DEPTH) {
+                                          ElementReaction reaction, @Nullable LivingEntity source,
+                                          int remainingDepth) {
+        if (aura == null || trigger == null || aura.equals(trigger) || remainingDepth <= 0) {
             return false;
         }
-        REACTION_DEPTH.set(REACTION_DEPTH.get() + 1);
-        try {
-            Level level = target.level();
-            IElementalEntity data = IElementalEntity.of(target);
-            long now = level.getGameTime();
+        Level level = target.level();
+        IElementalEntity data = IElementalEntity.of(target);
+        long now = level.getGameTime();
 
-            ElementStatus status = data.getAllElementStates().get(aura);
-            if (status == null || status.aura <= 0) {
+        ElementStatus auraStatus = data.getAllElementStates().get(aura);
+        if (auraStatus == null || auraStatus.aura <= 0) {
+            return false;
+        }
+
+        // ① 外部数值管线（匠魂词条 / 武器催化 / 元素精通 / 元素共鸣）
+        ElementReaction effective = ReactionScalar.external(source, reaction).apply(reaction);
+
+        // ② 增强触发条件
+        if (auraStatus.aura < effective.getMinAura()) {
+            return false;
+        }
+        if (effective.isRequirePlayerSource() && !(source instanceof Player)) {
+            return false;
+        }
+
+        // ③ 模块条件与模块级数值调整
+        ReactionContext context = newContext(level, target, source, aura, trigger, effective);
+        ElementReactionModule module = ReactionModuleRegistry.getOrCreate(effective);
+        if (module != null) {
+            if (!module.canTrigger(context)) {
                 return false;
             }
+            effective = ReactionScalar.module(module, context).apply(effective);
+            context = newContext(level, target, source, aura, trigger, effective);
+        }
 
-            ElementReaction effective = adjustReaction(source, reaction);
+        // ④ 冷却：按元素对独立计时
+        if (now - data.getReactionTime(aura, trigger) < effective.getCooldownTicks()) {
+            return false;
+        }
 
-            // 增强触发条件：最小附着量 / 来源限制
-            if (status.aura < effective.getMinAura()) {
+        // ⑤ 玩家反应词条门禁（必须在消耗前）
+        if (source instanceof Player player) {
+            final ElementReaction check = effective;
+            boolean allowed = PlayerReactionModifiersCapability.get(player)
+                    .map(cap -> cap.hasModifier(ReactionModifierIds.forReaction(check)))
+                    .orElse(true);
+            if (!allowed) {
                 return false;
             }
-            if (effective.isRequirePlayerSource() && !(source instanceof Player)) {
+        }
+
+        // ⑥ 催化剂：先全量校验，确认都够再统一扣除（失败不吃资源）
+        List<Element> catalysts = effective.getCatalystElements();
+        float catalystCost = effective.getCatalystCost() > 0
+                ? effective.getCatalystCost()
+                : Math.max(0.1f, effective.getAuraCost() * 0.5f);
+        for (Element catalyst : catalysts) {
+            ElementStatus catalystStatus = data.getAllElementStates().get(catalyst);
+            if (catalystStatus == null || catalystStatus.aura < catalystCost) {
                 return false;
             }
+        }
 
-            ReactionContext context = new ReactionContext(level, target, source, aura, trigger,
-                    effective.getCatalystElement(), effective);
-            ElementReactionModule module = ReactionModuleRegistry.getOrCreate(effective);
+        // ⑦ 主附着消耗
+        if (auraStatus.aura < effective.getAuraCost()) {
+            return false;
+        }
+        for (Element catalyst : catalysts) {
+            data.consumeAura(catalyst, catalystCost);
+            data.markReaction(catalyst, trigger, now);
+        }
+        float consumed = data.consumeAura(aura, effective.getAuraCost());
+        if (consumed <= 0) {
+            return false;
+        }
+        data.markReaction(aura, trigger, now);
 
-            // 模块条件与模块级数值调整
-            if (module != null) {
-                if (!module.canTrigger(context)) {
-                    return false;
+        // 部分反应要求同时消耗触发元素附着（如双向对消）
+        if (effective.isConsumeTrigger()) {
+            data.consumeAura(trigger, Math.max(0.1f, effective.getAuraCost() * 0.5f));
+        }
+
+        // ⑧ 模块效果
+        if (module != null) {
+            module.onTrigger(context);
+        }
+
+        // ⑨ 附加元素（如融化后挂水）
+        Element applied = effective.getApplyElement();
+        if (applied != null) {
+            data.addElementState(applied, effective.getApplyStacks(), effective.getApplyDuration());
+        }
+
+        // ⑩ 经验、连携上报、演出
+        if (source instanceof Player player) {
+            ElementCombatEvents.report(player, effective.getTriggerElement(), ElementActionType.REACTION, target);
+            ElementMasteryManager.addXp(player, aura, 4.0f);
+            ElementMasteryManager.addXp(player, trigger, 4.0f);
+            for (Element catalyst : catalysts) {
+                ElementMasteryManager.addXp(player, catalyst, 2.0f);
+            }
+        }
+        sendReactionSymbol(target, effective.getTriggerElement());
+        if (level instanceof ServerLevel serverLevel) {
+            ElementTraceManager.spawn(serverLevel, target.blockPosition(),
+                    effective.getTriggerElement(), ElementTraceManager.DEFAULT_DURATION);
+        }
+
+        dispatchReactionTriggered(source, target, effective);
+        debugReactionTriggered(source, target, effective);
+
+        // ⑪ 反应链：按本条反应声明的连锁次数递减，同时受全局剩余深度约束
+        if (effective.getChainDepth() > 0 && applied != null) {
+            int nextDepth = Math.min(effective.getChainDepth(), remainingDepth - 1);
+            tryTriggerReaction(target, applied, source, nextDepth);
+        }
+        return true;
+    }
+
+    private static ReactionContext newContext(Level level, LivingEntity target, @Nullable LivingEntity source,
+                                              Element aura, Element trigger, ElementReaction reaction) {
+        return new ReactionContext(level, target, source, aura, trigger, reaction.getCatalystElement(), reaction);
+    }
+
+    // ===== 数值管线 =====
+
+    /**
+     * 反应数值缩放结果：直接持有六个维度的<b>最终绝对值</b>。
+     *
+     * <p>取代此前两份各 20 参数、手写 {@code new ElementReaction(...)} 的重建副本
+     * （{@code adjustReaction} 与 {@code applyModuleModifiers}）——两者只在
+     * 数值来源上不同，重建逻辑完全一样却各写一遍，任何字段新增都必须同步改两处。</p>
+     */
+    private record ReactionScalar(float damage, int duration, float radius,
+                                  float intensity, float auraCost, int cooldown) {
+
+        /** 外部数值管线：匠魂 REACTION Hook → 武器催化 → 元素精通 → 元素共鸣/精通树 */
+        static ReactionScalar external(@Nullable LivingEntity source, ElementReaction base) {
+            if (!(source instanceof Player player)) {
+                return of(base);
+            }
+            float damage = base.getDamage();
+            float duration = base.getDuration();
+            float radius = base.getRadius();
+            float intensity = base.getIntensity();
+            float auraCost = base.getAuraCost();
+            int cooldown = base.getCooldownTicks();
+
+            // 匠魂词条 + 武器催化（逐工具链式修改）
+            if (TcdexTools.isAvailable()) {
+                var bridge = TcdexTools.bridge();
+                for (var stack : TcdexTools.heldUsable(player)) {
+                    auraCost = bridge.modifyReactionAuraCost(stack, base, auraCost);
+                    duration = bridge.modifyReactionDuration(stack, base, duration);
+                    radius = bridge.modifyReactionRadius(stack, base, radius);
+                    intensity = bridge.modifyReactionIntensity(stack, base, intensity);
+                    damage = bridge.modifyReactionDamage(stack, base, damage);
+                    cooldown = bridge.modifyReactionCooldown(stack, base, cooldown);
+
+                    int catalystLevel = bridge.getCatalystLevel(stack);
+                    if (catalystLevel > 0) {
+                        duration *= 1.0f + catalystLevel * 0.05f;
+                        radius += catalystLevel * 0.5f;
+                        damage *= 1.0f + catalystLevel * 0.10f;
+                        cooldown -= catalystLevel * 2;
+                    }
                 }
-                effective = applyModuleModifiers(module, context, effective);
-                context = new ReactionContext(level, target, source, aura, trigger,
-                        effective.getCatalystElement(), effective);
             }
 
-            // 冷却检查必须在消耗之前
-            if (now - status.lastReactionTime < effective.getCooldownTicks()) {
-                return false;
-            }
+            // 元素精通（全局属性：精通值 → 伤害/持续/范围/冷却/附着消耗）
+            auraCost *= ElementalMasteryManager.getAuraCostMultiplier(player);
+            duration *= ElementalMasteryManager.getDurationMultiplier(player);
+            radius += ElementalMasteryManager.getRadiusBonus(player);
+            damage *= ElementalMasteryManager.getDamageMultiplier(player);
+            cooldown = Math.round(cooldown * ElementalMasteryManager.getCooldownMultiplier(player));
 
-            // 玩家必须拥有对应反应词条才会触发；必须在消耗附着前检查
-            if (source instanceof Player player) {
-                final ElementReaction reactionForCheck = effective;
-                boolean hasModifier = PlayerReactionModifiersCapability.get(player)
-                        .map(cap -> cap.hasModifier(ReactionModifierIds.forReaction(reactionForCheck)))
-                        .orElse(true);
-                if (!hasModifier) {
-                    return false;
-                }
-            }
+            // 元素共鸣 + 元素精通树
+            damage *= AffinityResonanceManager.getReactionDamageMultiplier(player)
+                    * ElementMasteryManager.getReactionDamageMultiplier(player,
+                            base.getAuraElement(), base.getTriggerElement());
+            duration *= AffinityResonanceManager.getStatusDurationMultiplier(player)
+                    * ElementMasteryManager.getStatusDurationMultiplier(player, base.getAuraElement())
+                    * ElementMasteryManager.getStatusDurationMultiplier(player, base.getTriggerElement());
 
-            // 多催化剂反应：需要目标身上拥有全部催化剂附着
-            for (Element catalyst : effective.getCatalystElements()) {
-                ElementStatus catalystStatus = data.getAllElementStates().get(catalyst);
-                if (catalystStatus == null || catalystStatus.aura <= 0) {
-                    return false;
-                }
-                float catalystCost = effective.getCatalystCost() > 0
-                        ? effective.getCatalystCost()
-                        : Math.max(0.1f, effective.getAuraCost() * 0.5f);
-                float catalystConsumed = data.consumeAura(catalyst, catalystCost);
-                if (catalystConsumed <= 0) {
-                    return false;
-                }
-                data.markReaction(catalyst, now);
-            }
+            return new ReactionScalar(damage, Math.round(duration), radius, intensity, auraCost, cooldown);
+        }
 
-            float consumed = data.consumeAura(aura, effective.getAuraCost());
-            if (consumed <= 0) {
-                return false;
-            }
-            data.markReaction(aura, now);
-            data.markReaction(trigger, now);
+        /** 模块自带的数值调整 */
+        static ReactionScalar module(ElementReactionModule module, ReactionContext context) {
+            ElementReaction base = context.getReaction();
+            return new ReactionScalar(
+                    module.modifyDamage(context, base.getDamage()),
+                    module.modifyDuration(context, base.getDuration()),
+                    module.modifyRadius(context, base.getRadius()),
+                    module.modifyIntensity(context, base.getIntensity()),
+                    module.modifyAuraCost(context, base.getAuraCost()),
+                    module.modifyCooldown(context, base.getCooldownTicks()));
+        }
 
-            // 部分反应要求同时消耗触发元素附着（如双向对消）
-            if (effective.isConsumeTrigger()) {
-                float triggerConsumed = data.consumeAura(trigger, Math.max(0.1f, effective.getAuraCost() * 0.5f));
-                if (triggerConsumed > 0) {
-                    data.markReaction(trigger, now);
-                }
-            }
+        private static ReactionScalar of(ElementReaction base) {
+            return new ReactionScalar(base.getDamage(), base.getDuration(), base.getRadius(),
+                    base.getIntensity(), base.getAuraCost(), base.getCooldownTicks());
+        }
 
-            // 执行模块效果（使用调整后的 effective reaction）
-            if (module != null) {
-                module.onTrigger(context);
-            }
-
-            // 部分反应会附加元素（如融化后挂水）
-            if (effective.getApplyElement() != null) {
-                IElementalEntity.of(target).addElementState(
-                        effective.getApplyElement(), effective.getApplyStacks(), effective.getApplyDuration());
-            }
-
-            // 元素反应计入连携链
-            if (source instanceof Player player) {
-                ElementCombatEvents.report(player, effective.getTriggerElement(), ElementActionType.REACTION, target);
-                ElementMasteryManager.addXp(player, aura, 4.0f);
-                ElementMasteryManager.addXp(player, trigger, 4.0f);
-                for (Element catalyst : effective.getCatalystElements()) {
-                    ElementMasteryManager.addXp(player, catalyst, 2.0f);
-                }
-            }
-
-            // 元素反应造成伤害时，在目标头顶弹出元素符号并留下元素痕迹
-            sendReactionSymbol(target, effective.getTriggerElement());
-            if (target.level() instanceof ServerLevel serverLevel) {
-                ElementTraceManager.spawn(serverLevel, target.blockPosition(), effective.getTriggerElement(),
-                        ElementTraceManager.DEFAULT_DURATION);
-            }
-
-            dispatchReactionTriggered(source, target, effective);
-            debugReactionTriggered(source, target, effective);
-
-            // 反应链：若反应定义了连锁深度并施加了新元素，尝试用它继续触发后续反应
-            if (effective.getChainDepth() > 0 && effective.getApplyElement() != null) {
-                tryTriggerReaction(target, effective.getApplyElement(), source);
-            }
-            return true;
-        } finally {
-            REACTION_DEPTH.set(REACTION_DEPTH.get() - 1);
+        /** 生成调整后的反应定义（结构性字段原样保留，仅替换六个数值维度） */
+        ElementReaction apply(ElementReaction base) {
+            return new ElementReaction(
+                    base.getAuraElement(), base.getTriggerElement(), base.getCatalystElements(), base.getType(),
+                    Math.max(0.01f, auraCost),
+                    Math.max(0, cooldown),
+                    Math.max(0, duration),
+                    Math.max(0.0f, radius),
+                    intensity,
+                    Math.max(0.0f, damage),
+                    base.getApplyElement(), base.getApplyStacks(), base.getApplyDuration(),
+                    base.getPriority(), base.getMinAura(), base.isConsumeTrigger(), base.isRequirePlayerSource(),
+                    base.getCatalystCost(), base.getChainDepth(), base.isOneWay());
         }
     }
 
-    /** 应用模块自带的数值调整 */
-    private static ElementReaction applyModuleModifiers(ElementReactionModule module, ReactionContext context,
-                                                        ElementReaction reaction) {
-        float auraCost = module.modifyAuraCost(context, reaction.getAuraCost());
-        float damage = module.modifyDamage(context, reaction.getDamage());
-        int duration = module.modifyDuration(context, reaction.getDuration());
-        float radius = module.modifyRadius(context, reaction.getRadius());
-        float intensity = module.modifyIntensity(context, reaction.getIntensity());
-        int cooldown = module.modifyCooldown(context, reaction.getCooldownTicks());
-        return new ElementReaction(
-                reaction.getAuraElement(), reaction.getTriggerElement(), reaction.getCatalystElements(),
-                reaction.getType(),
-                Math.max(0.01f, auraCost),
-                Math.max(0, cooldown),
-                Math.max(0, duration),
-                Math.max(0.0f, radius),
-                intensity,
-                Math.max(0.0f, damage),
-                reaction.getApplyElement(), reaction.getApplyStacks(), reaction.getApplyDuration(),
-                reaction.getPriority(),
-                reaction.getMinAura(), reaction.isConsumeTrigger(), reaction.isRequirePlayerSource(),
-                reaction.getCatalystCost(), reaction.getChainDepth(), reaction.isOneWay());
-    }
+    // ===== Hook / 演出 / 调试 =====
 
-    /** 通过攻击者手持匠魂工具上的 REACTION hook 调整反应参数 */
-    private static ElementReaction adjustReaction(@Nullable LivingEntity source, ElementReaction reaction) {
-        if (!(source instanceof Player player)) {
-            return reaction;
-        }
-        float auraCost = reaction.getAuraCost();
-        float duration = reaction.getDuration();
-        float radius = reaction.getRadius();
-        float intensity = reaction.getIntensity();
-        float damage = reaction.getDamage();
-        int cooldown = reaction.getCooldownTicks();
-        if (TinkersBridgeHolder.isAvailable()) {
-            ITinkersBridge bridge = TinkersBridgeHolder.get();
-            for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-                if (!bridge.isUsableTinkersTool(stack)) {
-                    continue;
-                }
-                auraCost = bridge.modifyReactionAuraCost(stack, reaction, auraCost);
-                duration = bridge.modifyReactionDuration(stack, reaction, duration);
-                radius = bridge.modifyReactionRadius(stack, reaction, radius);
-                intensity = bridge.modifyReactionIntensity(stack, reaction, intensity);
-                damage = bridge.modifyReactionDamage(stack, reaction, damage);
-                cooldown = bridge.modifyReactionCooldown(stack, reaction, cooldown);
-
-                // 武器催化：每级提升反应伤害/持续时间/范围，降低冷却
-                int catalystLevel = bridge.getCatalystLevel(stack);
-                if (catalystLevel > 0) {
-                    duration *= 1.0f + catalystLevel * 0.05f;
-                    radius += catalystLevel * 0.5f;
-                    damage *= 1.0f + catalystLevel * 0.10f;
-                    cooldown -= catalystLevel * 2;
-                }
-            }
-        }
-        // 元素精通全局属性：统一增强反应伤害/持续时间/范围，降低冷却/附着消耗
-        auraCost *= ElementalMasteryManager.getAuraCostMultiplier(player);
-        duration *= ElementalMasteryManager.getDurationMultiplier(player);
-        radius += ElementalMasteryManager.getRadiusBonus(player);
-        damage *= ElementalMasteryManager.getDamageMultiplier(player);
-        cooldown = (int) (cooldown * ElementalMasteryManager.getCooldownMultiplier(player));
-
-        // 元素共鸣：反应伤害与状态时长
-        damage *= AffinityResonanceManager.getReactionDamageMultiplier(player);
-        duration *= AffinityResonanceManager.getStatusDurationMultiplier(player);
-        // 元素精通树：反应伤害与状态时长
-        damage *= ElementMasteryManager.getReactionDamageMultiplier(player,
-                reaction.getAuraElement(), reaction.getTriggerElement());
-        duration *= ElementMasteryManager.getStatusDurationMultiplier(player, reaction.getAuraElement());
-        duration *= ElementMasteryManager.getStatusDurationMultiplier(player, reaction.getTriggerElement());
-
-        return new ElementReaction(reaction.getAuraElement(), reaction.getTriggerElement(), reaction.getCatalystElements(),
-                reaction.getType(),
-                Math.max(0.01f, auraCost),
-                Math.max(0, cooldown),
-                Math.max(0, (int) duration),
-                Math.max(0.0f, radius),
-                intensity,
-                Math.max(0.0f, damage),
-                reaction.getApplyElement(), reaction.getApplyStacks(), reaction.getApplyDuration(),
-                reaction.getPriority(),
-                reaction.getMinAura(), reaction.isConsumeTrigger(), reaction.isRequirePlayerSource(),
-                reaction.getCatalystCost(), reaction.getChainDepth(), reaction.isOneWay());
-    }
-
-    /** 反应触发后回调所有攻击者工具上的 REACTION hook */
-    private static void dispatchReactionTriggered(@Nullable LivingEntity source, LivingEntity target, ElementReaction reaction) {
+    /** 反应触发后回调攻击者工具上的 REACTION hook */
+    private static void dispatchReactionTriggered(@Nullable LivingEntity source, LivingEntity target,
+                                                  ElementReaction reaction) {
         if (!(source instanceof Player player)) {
             return;
         }
-        if (!TinkersBridgeHolder.isAvailable()) {
-            return;
-        }
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) {
-                bridge.onReactionTriggered(stack, target, reaction, source, reaction.getIntensity());
-            }
-        }
+        TcdexTools.dispatchHeld(player, (bridge, tool) ->
+                bridge.onReactionTriggered(tool, target, reaction, source, reaction.getIntensity()));
     }
 
-    /** 元素反应造成伤害时，在目标头顶弹出元素符号 */
+    /** 元素反应触发时，在目标头顶弹出元素符号 */
     private static void sendReactionSymbol(LivingEntity target, Element element) {
         if (target.level().isClientSide || element == null) {
             return;
         }
-        String localized = Component.translatable("modifier.tcdex.elemental.element." + element.getId()).getString();
-        String glyph = localized != null && !localized.isEmpty() && !localized.contains(".")
-                ? localized.substring(0, 1)
-                : element.getId().substring(0, 1).toUpperCase(java.util.Locale.ROOT);
-        Component symbol = Component.literal(glyph)
+        Component symbol = Component.literal(elementGlyph(element))
                 .withStyle(style -> style.withColor(TextColor.fromRgb(element.getColor())));
         PacketHandler.CHANNEL.send(PacketDistributor.NEAR.with(() ->
                         new PacketDistributor.TargetPoint(
@@ -404,18 +421,29 @@ public final class ElementReactionEngine {
                         target.getX(), target.getY() + 1.3, target.getZ(), symbol));
     }
 
+    /** 元素显示字形：优先取本地化名首字，回退到元素 id 首字母大写 */
+    private static String elementGlyph(Element element) {
+        String localized = Component.translatable("modifier.tcdex.elemental.element." + element.getId()).getString();
+        if (localized != null && !localized.isEmpty() && !localized.contains(".")) {
+            return localized.substring(0, 1);
+        }
+        String id = element.getId();
+        return id.isEmpty() ? "?" : id.substring(0, 1).toUpperCase(Locale.ROOT);
+    }
+
     /** 反应触发时向相关玩家输出调试信息 */
-    private static void debugReactionTriggered(@Nullable LivingEntity source, LivingEntity target, ElementReaction reaction) {
+    private static void debugReactionTriggered(@Nullable LivingEntity source, LivingEntity target,
+                                                ElementReaction reaction) {
         if (!TcdexDebug.isReactionDebugEnabled()) {
             return;
         }
-        StringBuilder reactionPath = new StringBuilder(reaction.getAuraElement().getId());
+        StringBuilder path = new StringBuilder(reaction.getAuraElement().getId());
         for (Element catalyst : reaction.getCatalystElements()) {
-            reactionPath.append('+').append(catalyst.getId());
+            path.append('+').append(catalyst.getId());
         }
-        reactionPath.append('+').append(reaction.getTriggerElement().getId());
-        String message = String.format("[TCDEX反应] %s -> %s | 目标: %s",
-                reactionPath.toString(), reaction.getType().name(), target.getDisplayName().getString());
+        path.append('+').append(reaction.getTriggerElement().getId());
+        String message = String.format(Locale.ROOT, "[TCDEX反应] %s -> %s | 目标: %s",
+                path, reaction.getType().name(), target.getDisplayName().getString());
         if (source instanceof Player player) {
             player.sendSystemMessage(Component.literal(message));
         } else if (target instanceof Player player) {

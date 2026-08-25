@@ -2,8 +2,6 @@ package org.tp.tcdex.network;
 
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
 import org.tp.tcdex.hud.ChainTitleHud;
 
@@ -45,9 +43,6 @@ public class ChainFeedbackPacket {
     }
 
     public static void handle(ChainFeedbackPacket msg, Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() ->
-                DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                        () -> () -> ChainTitleHud.push(msg.text, msg.color, msg.kind)));
-        ctx.get().setPacketHandled(true);
+        PacketHandler.handleOnClient(ctx, () -> ChainTitleHud.push(msg.text, msg.color, msg.kind));
     }
 }

@@ -122,25 +122,31 @@ public class KineticTremorsModifier extends TcdexBaseModifier {
         }
     }
 
-    /** 衰减：4 秒未继续命中当前目标 → 清层（服务端） */
+    /**
+     * 衰减：4 秒未继续命中当前目标 → 清层（服务端）。
+     *
+     * <p>与 {@code BurningFistsModifier} 同样只在<b>状态真正变化</b>（清层）时写回物品，
+     * 而非每 tick 一次 {@code updateStack}（完整 NBT 拷贝 + 客户端重同步）。</p>
+     */
     @Override
     protected void modifierOnInventoryTick(IToolStackView tool, ModifierEntry modifier, Level world, LivingEntity holder, int itemSlot, boolean isSelected, boolean isCorrectSlot, ItemStack stack) {
         if (world.isClientSide || !canModified(tool) || !KineticAttackModifierHook.isKineticTool(tool)) {
             return;
         }
         ModDataNBT data = tool.getPersistentData();
-        if (data.getInt(STACKS_KEY) > 0) {
-            int decay = data.getInt(DECAY_KEY) + 1;
-            if (decay >= DECAY_TICKS) {
-                data.remove(TARGET_KEY);
-                data.remove(STACKS_KEY);
-                data.putInt(DECAY_KEY, 0);
-            } else {
-                data.putInt(DECAY_KEY, decay);
-            }
-            if (tool instanceof ToolStack toolStack) {
-                toolStack.updateStack(stack);
-            }
+        if (data.getInt(STACKS_KEY) <= 0) {
+            return;
+        }
+        int decay = data.getInt(DECAY_KEY) + 1;
+        if (decay < DECAY_TICKS) {
+            data.putInt(DECAY_KEY, decay);
+            return; // 仅计时
+        }
+        data.remove(TARGET_KEY);
+        data.remove(STACKS_KEY);
+        data.putInt(DECAY_KEY, 0);
+        if (tool instanceof ToolStack toolStack) {
+            toolStack.updateStack(stack); // 清层才同步
         }
     }
 

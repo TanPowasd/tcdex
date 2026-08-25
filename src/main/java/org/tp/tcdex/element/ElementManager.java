@@ -85,16 +85,16 @@ public final class ElementManager {
 
     // ===== 元素 ID 解析 =====
 
+    /**
+     * 按 id 解析元素身份；未注册返回 null。
+     *
+     * <p>直接查注册表哈希表（O(1)）。旧实现遍历 {@code allElements()}——而后者每次调用
+     * 都<b>新建一个 ArrayList 拷贝</b>整张注册表；该方法处在每个网络包解码、
+     * 每次 NBT 读取、每帧 HUD 渲染的热路径上。</p>
+     */
+    @javax.annotation.Nullable
     public static Element parseElement(String id) {
-        if (id == null || id.isEmpty()) {
-            return null;
-        }
-        for (Element type : ElementRegistry.allElements()) {
-            if (type.getId().equals(id)) {
-                return type;
-            }
-        }
-        return null;
+        return id == null || id.isEmpty() ? null : ElementRegistry.getElement(id);
     }
 
     // ===== 元素抗性 / 弱点 =====

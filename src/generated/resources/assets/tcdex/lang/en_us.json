@@ -26,6 +26,7 @@
   "death.attack.tcdex.solar": "%1$s was burned away by Solar",
   "death.attack.tcdex.stasis": "%1$s was shattered by Stasis",
   "death.attack.tcdex.strand": "%1$s was torn apart by Strand",
+  "death.attack.tcdex.tide": "%1$s was drowned by the tide",
   "death.attack.tcdex.void": "%1$s was consumed by Void",
   "effect.tcdex.amplified": "Amplified",
   "effect.tcdex.devour": "Devour",

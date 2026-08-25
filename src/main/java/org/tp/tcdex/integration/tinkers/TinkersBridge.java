@@ -76,7 +76,7 @@ public class TinkersBridge implements ITinkersBridge {
 
     @Override
     @Nullable
-    public Element getOrInitializeWeaponElement(ItemStack stack) {
+    public Element getOrInitializeWeaponElement(ItemStack stack, net.minecraft.util.RandomSource random) {
         if (!isTinkersTool(stack)) {
             return null;
         }
@@ -91,7 +91,7 @@ public class TinkersBridge implements ITinkersBridge {
         }
         for (ModifierEntry entry : tool.getModifierList()) {
             if (entry.getModifier() instanceof ElementalModifier elemental) {
-                Element element = elemental.getElement(tool);
+                Element element = elemental.getElement(tool, random);
                 tool.updateStack(stack);
                 return element;
             }

@@ -14,7 +14,7 @@ import net.minecraftforge.network.PacketDistributor;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.energy.ElementEnergyManager;
-import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
+import org.tp.tcdex.api.TcdexTools;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.network.PacketHandler;
 import org.tp.tcdex.affinity.AffinityResonanceManager;
@@ -28,8 +28,11 @@ import org.tp.tcdex.element.Element;
 /**
  * 玩家护盾事件：受击扣盾 / 攻击记录 / 每 tick 回复 / 定期同步客户端。
  *
- * <p>跳过 TCDEX 类型伤害（元素/动能/纯粹）——元素转化会 cancel 原伤害并 rehurt，
- * 避免护盾对同一击重复吸收。</p>
+ * <p><b>护盾对元素与动能伤害同样生效</b>。旧实现跳过<b>所有</b> TCDEX 伤害类型，
+ * 而玩家攻击转化又会把伤害改写成 {@code tcdex:*}——两者叠加的结果是玩家护盾
+ * 对本 mod 自己的整套伤害体系完全无效，只能吸收摔落之类的原版伤害。
+ * 现在只跳过<b>派生伤害</b>（自身 DoT、反应/连携派生），因为那类伤害
+ * 语义上是「持续侵蚀」而非「一次受击」，不应被护盾吸收也不应重置脱战计时。</p>
  */
 @Mod.EventBusSubscriber(modid = Tcdex.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class PlayerShieldEvents {
@@ -37,41 +40,47 @@ public class PlayerShieldEvents {
     /** 状态变化待同步的玩家（每 10 tick 统一发包） */
     private static final Set<UUID> DIRTY = new HashSet<>();
 
+    /** 客户端同步间隔（tick） */
+    private static final int SYNC_INTERVAL = 10;
+
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onLivingHurt(LivingHurtEvent event) {
-        if (event.getEntity().level().isClientSide) {
+        if (event.getEntity().level().isClientSide || event.isCanceled()) {
             return;
         }
-        // 跳过 TCDEX 类型伤害（防元素转化 rehurt 重复吸收；灼烧 DoT 直伤生命，不耗玩家护盾）
-        if (ModDamageSources.isTcdexDamage(event.getSource())) {
+        // 派生伤害（灼烧/月蚀 DoT、反应与连携的派生伤害）不走护盾，也不重置脱战计时
+        if (ModDamageSources.isDerivedDamage(event.getSource())) {
             return;
         }
 
         long now = event.getEntity().level().getGameTime();
 
         // 攻击者记录（玩家攻击重置脱战计时）
-        Entity sourceEntity = event.getSource().getEntity();
-        if (sourceEntity instanceof Player attacker) {
+        if (event.getSource().getEntity() instanceof Player attacker) {
             PlayerShieldManager.markAttack(attacker, now);
         }
 
         // 玩家受击：重置脱战计时并优先扣护盾
         if (event.getEntity() instanceof Player target) {
             PlayerShieldManager.markHurt(target, now);
-            if (PlayerShieldManager.isEnabled() && PlayerShieldManager.getShield(target) > 0) {
-                float shieldBefore = PlayerShieldManager.getShield(target);
-                float overflow = PlayerShieldManager.absorbDamage(target, event.getAmount());
-                // 护盾破碎（从有到无）：派发 PLAYER_SHIELD_BREAK hook（词条可减免溢出伤害/触发破碎联动）
-                if (shieldBefore > 0 && PlayerShieldManager.getShield(target) <= 0) {
-                    overflow = dispatchShieldBreak(target, event.getSource(), overflow);
-                }
-                if (overflow <= 0) {
-                    event.setCanceled(true); // 护盾全吸收（含破碎 hook 完全格挡溢出）
-                } else {
-                    event.setAmount(overflow); // 溢出部分继续结算到生命
-                }
-                DIRTY.add(target.getUUID());
+            if (!PlayerShieldManager.isEnabled()) {
+                return;
             }
+            float shieldBefore = PlayerShieldManager.getShield(target);
+            if (shieldBefore <= 0) {
+                return;
+            }
+            float overflow = PlayerShieldManager.absorbDamage(target, event.getAmount());
+            // 护盾破碎（从有到无）：派发 PLAYER_SHIELD_BREAK hook（词条可减免溢出/触发联动）
+            if (PlayerShieldManager.getShield(target) <= 0) {
+                overflow = dispatchShieldBreak(target, event.getSource(), overflow);
+            }
+            if (overflow <= 0) {
+                event.setCanceled(true); // 护盾全吸收（含破碎 hook 完全格挡溢出）
+            } else {
+                event.setAmount(overflow); // 溢出部分继续结算到生命
+            }
+            DIRTY.add(target.getUUID());
         }
     }
 
@@ -83,8 +92,8 @@ public class PlayerShieldEvents {
      * @return 调整后的溢出伤害（&lt;=0 = 本击被完全格挡，事件取消）
      */
     private static float dispatchShieldBreak(Player player, DamageSource source, float overflow) {
-        if (TinkersBridgeHolder.isAvailable()) {
-            var bridge = TinkersBridgeHolder.get();
+        if (TcdexTools.isAvailable()) {
+            var bridge = TcdexTools.bridge();
             overflow = bridge.modifyBreakOverflow(player, source, overflow);
             bridge.onPlayerShieldBreak(player, source, overflow);
         }
@@ -109,10 +118,16 @@ public class PlayerShieldEvents {
             DIRTY.add(player.getUUID());
         }
 
-        // 每 10 tick 向客户端同步一次（状态变化时）
-        if (now % 10 == 0 && DIRTY.remove(player.getUUID())) {
+        // 每 SYNC_INTERVAL tick 向客户端同步一次（状态变化时）
+        if (now % SYNC_INTERVAL == 0 && DIRTY.remove(player.getUUID())) {
             syncState(player);
         }
+    }
+
+    /** 玩家登出：移除脏标记，避免 UUID 条目在静态集合里累积 */
+    @SubscribeEvent
+    public static void onPlayerLoggedOut(net.minecraftforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) {
+        DIRTY.remove(event.getEntity().getUUID());
     }
 
     /** 是否有需要 HUD 显示的状态 */
@@ -138,8 +153,8 @@ public class PlayerShieldEvents {
             return true;
         }
         ItemStack mainHand = player.getMainHandItem();
-        if (TinkersBridgeHolder.isAvailable() && TinkersBridgeHolder.get().isTinkersTool(mainHand)) {
-            var bridge = TinkersBridgeHolder.get();
+        if (TcdexTools.isAvailable() && TcdexTools.bridge().isTinkersTool(mainHand)) {
+            var bridge = TcdexTools.bridge();
             if (!bridge.getApMode(mainHand).isEmpty()
                     || bridge.getApSin(mainHand) > 0
                     || bridge.getApCombo(mainHand) > 0) {
@@ -164,8 +179,8 @@ public class PlayerShieldEvents {
         int apSin = 0;
         int apCombo = 0;
         ItemStack mainHand = player.getMainHandItem();
-        if (TinkersBridgeHolder.isAvailable() && TinkersBridgeHolder.get().isTinkersTool(mainHand)) {
-            var bridge = TinkersBridgeHolder.get();
+        if (TcdexTools.isAvailable() && TcdexTools.bridge().isTinkersTool(mainHand)) {
+            var bridge = TcdexTools.bridge();
             String mode = bridge.getApMode(mainHand);
             if ("yun".equals(mode)) {
                 apMode = 2;

@@ -21,6 +21,11 @@ import org.tp.tcdex.element.ElementManager;
  */
 public class MonsterCombatSyncPacket {
 
+    /** 元素 id 最大长度（防御超长字符串） */
+    private static final int MAX_ID_LENGTH = 128;
+    /** 元素适应表最大条目数（元素总数量级） */
+    private static final int MAX_ADAPTATIONS = 64;
+
     private final int entityId;
     private final float imbalance;
     private final int breakTicks;
@@ -38,26 +43,27 @@ public class MonsterCombatSyncPacket {
     }
 
     public static void encode(MonsterCombatSyncPacket msg, FriendlyByteBuf buf) {
-        buf.writeInt(msg.entityId);
+        buf.writeVarInt(msg.entityId);
         buf.writeFloat(msg.imbalance);
         buf.writeVarInt(msg.breakTicks);
-        buf.writeUtf(msg.breakElement);
-        buf.writeByte(msg.adaptations.size());
+        buf.writeUtf(msg.breakElement, MAX_ID_LENGTH);
+        buf.writeVarInt(msg.adaptations.size());
         for (Map.Entry<Element, Float> entry : msg.adaptations.entrySet()) {
-            buf.writeUtf(entry.getKey().getId());
+            buf.writeUtf(entry.getKey().getId(), MAX_ID_LENGTH);
             buf.writeFloat(entry.getValue());
         }
     }
 
     public static MonsterCombatSyncPacket decode(FriendlyByteBuf buf) {
-        int entityId = buf.readInt();
+        int entityId = buf.readVarInt();
         float imbalance = buf.readFloat();
         int breakTicks = buf.readVarInt();
-        String breakElement = buf.readUtf();
+        String breakElement = buf.readUtf(MAX_ID_LENGTH);
         Map<Element, Float> adaptations = new HashMap<>();
-        int count = buf.readByte();
+        // 长度受限：恶意包不能声明超大表来迫使客户端做无界读取
+        int count = PacketHandler.readBoundedSize(buf.readVarInt(), MAX_ADAPTATIONS);
         for (int i = 0; i < count; i++) {
-            Element element = org.tp.tcdex.element.ElementManager.parseElement(buf.readUtf());
+            Element element = ElementManager.parseElement(buf.readUtf(MAX_ID_LENGTH));
             float value = buf.readFloat();
             if (element != null) {
                 adaptations.put(element, value);
@@ -67,8 +73,7 @@ public class MonsterCombatSyncPacket {
     }
 
     public static void handle(MonsterCombatSyncPacket msg, Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() -> MonsterBreakHud.onCombatSync(
+        PacketHandler.handleOnClient(ctx, () -> MonsterBreakHud.onCombatSync(
                 msg.entityId, msg.imbalance, msg.breakTicks, msg.breakElement, msg.adaptations));
-        ctx.get().setPacketHandled(true);
     }
 }

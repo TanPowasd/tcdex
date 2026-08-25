@@ -35,7 +35,6 @@ public class MonsterShieldSyncPacket {
     }
 
     public static void handle(MonsterShieldSyncPacket msg, Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() -> MonsterShieldHud.onShieldSync(msg.entityId, msg.elementId, msg.amount));
-        ctx.get().setPacketHandled(true);
+        PacketHandler.handleOnClient(ctx, () -> MonsterShieldHud.onShieldSync(msg.entityId, msg.elementId, msg.amount));
     }
 }

@@ -18,7 +18,10 @@ import org.tp.tcdex.integration.tinkers.modifier.special.WarBannerModifier;
 import slimeknights.tconstruct.library.tools.item.IModifiable;
 import slimeknights.tconstruct.library.tools.nbt.ToolStack;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * 战争旗帜效果联动（命运2 Banner of War，词条驱动）：
@@ -28,8 +31,16 @@ import java.util.List;
  *   <li><b>盟友增伤</b>：玩家攻击生物时，按附近 8 格内（含自己）最高旗帜层数，每层伤害 +8%</li>
  *   <li><b>旗帜治疗</b>：持旗玩家每 1 秒治疗附近玩家 0.5 × 层数</li>
  * </ul>
+ *
+ * <p><b>层数扫描按 tick 缓存</b>：增伤读数原本在<b>每次</b>{@code LivingHurtEvent} 里做一次
+ * 8 格玩家范围扫描（AABB 查询 + 逐个读取药水效果）。高攻速武器、AOE、连携引爆
+ * 一 tick 内会触发数十次伤害事件，每次都重复同样的扫描。现在同一玩家在同一 tick 内
+ * 只扫描一次。</p>
  */
 public class WarBannerEvents {
+
+    /** 层数缓存：玩家 UUID → (gameTime, 最高层数) */
+    private static final Map<UUID, long[]> STACK_CACHE = new HashMap<>();
 
     // ===== 击杀扬旗 =====
 
@@ -115,15 +126,32 @@ public class WarBannerEvents {
         }
     }
 
-    /** 附近 8 格内（含自己）持旗玩家的最高层数（amplifier + 1） */
+    /**
+     * 附近 8 格内（含自己）持旗玩家的最高层数（amplifier + 1）。
+     *
+     * <p>同一玩家在同一 gameTick 内只做一次范围扫描。</p>
+     */
     private static int getNearbyBannerStacks(Player center) {
+        long now = center.level().getGameTime();
+        UUID id = center.getUUID();
+        long[] cached = STACK_CACHE.get(id);
+        if (cached != null && cached[0] == now) {
+            return (int) cached[1];
+        }
         int best = 0;
-        for (Player player : center.level().getEntitiesOfClass(Player.class, center.getBoundingBox().inflate(WarBannerEffect.RADIUS))) {
+        for (Player player : center.level().getEntitiesOfClass(Player.class,
+                center.getBoundingBox().inflate(WarBannerEffect.RADIUS))) {
             MobEffectInstance banner = player.getEffect(TcdexEffects.WAR_BANNER.get());
             if (banner != null) {
                 best = Math.max(best, banner.getAmplifier() + 1);
             }
         }
+        STACK_CACHE.put(id, new long[]{now, best});
         return best;
+    }
+
+    /** 清空层数缓存（服务端停止 / 存档切换） */
+    public static void clearCaches() {
+        STACK_CACHE.clear();
     }
 }

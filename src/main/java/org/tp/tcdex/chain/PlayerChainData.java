@@ -2,27 +2,32 @@ package org.tp.tcdex.chain;
 
 import org.tp.tcdex.element.Element;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 玩家连携数据默认实现。
  *
- * <p>v2：单条目贡献封顶（{@link ChainManager#CONTRIBUTION_PER_ENTRY_CAP}），
- * 防止同一元素反复攻击把引爆伤害推到失控区间；新增行为时间戳
- * （脱战自动溃散判定）与群体扫描节流字段。</p>
+ * <p>单条目贡献封顶（{@link ChainManager#CONTRIBUTION_PER_ENTRY_CAP}）防止同一元素
+ * 反复攻击把引爆伤害推到失控区间；行为时间戳用于脱战自动溃散；
+ * 焦点目标同时保存实体 id 与 UUID 以抵御实体 id 复用。</p>
  */
 public class PlayerChainData implements IPlayerChainData {
 
     private final List<ChainEntry> mainChain = new ArrayList<>();
     private final List<ChainEntry> focusChain = new ArrayList<>();
-    private int focusTargetEntityId = -1;
+    private int focusTargetEntityId = NO_FOCUS;
+    @Nullable
+    private UUID focusTargetUuid;
     private float groupOverflow = 0.0f;
     private int detonateCooldown = 0;
     private int chainBuffTicks = 0;
     private long lastActionTime = ACTION_NEVER;
-    private int nextGroupScanTime = 0;
+    private long nextGroupScanTime = 0L;
+    private long lastActionRequestTime = ACTION_NEVER;
 
     @Override
     public List<ChainEntry> getMainChain() {
@@ -44,21 +49,29 @@ public class PlayerChainData implements IPlayerChainData {
         addToList(focusChain, element, now, contribution);
     }
 
+    /** 同元素合并累加（贡献封顶），新元素追加 */
     private void addToList(List<ChainEntry> list, Element element, long now, float contribution) {
         if (element == null) {
             return;
         }
+        float clamped = Math.max(0.0f, contribution);
         for (int i = 0; i < list.size(); i++) {
             ChainEntry entry = list.get(i);
             if (element.equals(entry.element())) {
-                // v2：贡献封顶——同一元素反复攻击不能无限堆高引爆伤害
                 float merged = Math.min(ChainManager.CONTRIBUTION_PER_ENTRY_CAP,
-                        entry.contribution() + contribution);
+                        entry.contribution() + clamped);
                 list.set(i, new ChainEntry(element, now, merged));
                 return;
             }
         }
-        list.add(new ChainEntry(element, now, Math.min(ChainManager.CONTRIBUTION_PER_ENTRY_CAP, contribution)));
+        list.add(new ChainEntry(element, now,
+                Math.min(ChainManager.CONTRIBUTION_PER_ENTRY_CAP, clamped)));
+    }
+
+    @Override
+    public void setFocusTarget(int entityId, @Nullable UUID uuid) {
+        this.focusTargetEntityId = entityId;
+        this.focusTargetUuid = uuid;
     }
 
     @Override
@@ -72,6 +85,17 @@ public class PlayerChainData implements IPlayerChainData {
     }
 
     @Override
+    public void setFocusTargetUuid(@Nullable UUID uuid) {
+        this.focusTargetUuid = uuid;
+    }
+
+    @Override
+    @Nullable
+    public UUID getFocusTargetUuid() {
+        return focusTargetUuid;
+    }
+
+    @Override
     public void clearMainChain() {
         mainChain.clear();
     }
@@ -79,6 +103,8 @@ public class PlayerChainData implements IPlayerChainData {
     @Override
     public void clearFocusChain() {
         focusChain.clear();
+        focusTargetEntityId = NO_FOCUS;
+        focusTargetUuid = null;
     }
 
     @Override
@@ -88,6 +114,26 @@ public class PlayerChainData implements IPlayerChainData {
         groupOverflow = 0.0f;
         detonateCooldown = 0;
         chainBuffTicks = 0;
+        lastActionTime = ACTION_NEVER;
+        nextGroupScanTime = 0L;
+    }
+
+    @Override
+    public void copyFrom(IPlayerChainData other) {
+        if (other == null || other == this) {
+            return;
+        }
+        mainChain.clear();
+        mainChain.addAll(other.getMainChain());
+        focusChain.clear();
+        focusChain.addAll(other.getFocusChain());
+        focusTargetEntityId = other.getFocusTargetEntityId();
+        focusTargetUuid = other.getFocusTargetUuid();
+        groupOverflow = other.getGroupOverflow();
+        detonateCooldown = other.getDetonateCooldown();
+        chainBuffTicks = other.getChainBuffTicks();
+        lastActionTime = other.getLastActionTime();
+        nextGroupScanTime = other.getNextGroupScanTime();
     }
 
     @Override
@@ -97,8 +143,8 @@ public class PlayerChainData implements IPlayerChainData {
 
     @Override
     public void addGroupOverflow(float amount) {
-        // 封顶防止无限膨胀（上限见 ChainManager.GROUP_OVERFLOW_CAP）
-        this.groupOverflow = Math.min(ChainManager.GROUP_OVERFLOW_CAP, Math.max(0.0f, this.groupOverflow + amount));
+        this.groupOverflow = Math.min(ChainManager.GROUP_OVERFLOW_CAP,
+                Math.max(0.0f, this.groupOverflow + amount));
     }
 
     @Override
@@ -108,7 +154,7 @@ public class PlayerChainData implements IPlayerChainData {
 
     @Override
     public void setGroupOverflow(float amount) {
-        this.groupOverflow = Math.max(0.0f, amount);
+        this.groupOverflow = Math.min(ChainManager.GROUP_OVERFLOW_CAP, Math.max(0.0f, amount));
     }
 
     @Override
@@ -167,12 +213,22 @@ public class PlayerChainData implements IPlayerChainData {
     }
 
     @Override
-    public int getNextGroupScanTime() {
+    public long getNextGroupScanTime() {
         return nextGroupScanTime;
     }
 
     @Override
-    public void setNextGroupScanTime(int time) {
+    public void setNextGroupScanTime(long time) {
         this.nextGroupScanTime = time;
+    }
+
+    @Override
+    public long getLastActionRequestTime() {
+        return lastActionRequestTime;
+    }
+
+    @Override
+    public void setLastActionRequestTime(long time) {
+        this.lastActionRequestTime = time;
     }
 }

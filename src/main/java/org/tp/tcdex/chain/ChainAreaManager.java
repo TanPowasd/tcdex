@@ -106,7 +106,7 @@ public final class ChainAreaManager {
         Iterator<ActiveArea> it = AREAS.iterator();
         while (it.hasNext()) {
             ActiveArea area = it.next();
-            if (area.dimension != level.dimension()) {
+            if (!area.dimension.equals(level.dimension())) {
                 continue; // 其他维度由它们自己的 LevelTick 结算
             }
             area.remainingTicks--;
@@ -120,12 +120,31 @@ public final class ChainAreaManager {
         }
     }
 
+    /** 维度卸载时移除该维度的领域，避免跨存档残留继续伤害实体 */
+    public static void clearDimension(ResourceKey<Level> dimension) {
+        AREAS.removeIf(area -> area.dimension.equals(dimension));
+    }
+
+    /** 清空全部领域（服务端停止） */
+    public static void clearAll() {
+        AREAS.clear();
+    }
+
+    /**
+     * 领域周期结算。
+     *
+     * <p>伤害<b>单次结算</b>：旧实现对每个元素各调用一次 {@code hurt}，
+     * 由于无敌帧只有第一次生效——领域伤害与元素数量无关（多元素领域反而白算），
+     * 元素印记却逐个施加。现改为总伤害一次结算（元素数量真实提升伤害），
+     * 印记照常逐元素施加。</p>
+     */
     private static void applyTick(Level level, ActiveArea area) {
         AABB box = new AABB(area.center, area.center).inflate(area.radius);
+        float totalDamage = AREA_DAMAGE * area.elements.size();
         for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e.isAlive() && !(e instanceof Player))) {
+            entity.hurt(entity.damageSources().magic(), totalDamage);
             for (Element element : area.elements) {
-                entity.hurt(entity.damageSources().magic(), AREA_DAMAGE);
                 IElementalEntity.of(entity).addElementState(element, 1, 100);
             }
         }

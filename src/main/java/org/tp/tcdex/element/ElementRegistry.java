@@ -12,15 +12,16 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * TCDEX 元素注册中心（重构骨架）。
+ * TCDEX 元素注册中心：元素身份（{@link Element}）与元素定义（{@link ElementDefinition}）的唯一来源。
  *
- * <p>所有元素定义统一在这里注册、查询。后续可扩展为数据驱动 / Add 包动态注册。</p>
+ * <p>身份表按 id 建哈希索引，{@link #getElement(String)} 为 O(1)——它处在网络包解码、
+ * NBT 读取与 HUD 渲染的热路径上。</p>
  */
 public final class ElementRegistry {
 
     private static final Map<Element, ElementDefinition> DEFINITIONS = new HashMap<>();
 
-    /** 动态元素身份注册表（唯一身份源） */
+    /** 动态元素身份注册表（唯一身份源；id → Element） */
     private static final Map<String, Element> ELEMENTS = new HashMap<>();
 
     static {

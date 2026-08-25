@@ -1,21 +1,21 @@
 package org.tp.tcdex.transcendence;
 
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Tcdex;
+import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.element.Element;
 import org.tp.tcdex.energy.ElementEnergyManager;
-import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
+import org.tp.tcdex.weapon.PlayerAttackElement;
 
-import java.util.List;
+import javax.annotation.Nullable;
 
 /**
  * 超越能量积累事件（玩家基础机制，无词条依赖）：
@@ -23,24 +23,35 @@ import java.util.List;
  *   <li>玩家攻击命中（近战/远程）→ 按攻击元素积累（光系/暗系/棱镜/动能）</li>
  *   <li>玩家击杀 → 额外获得击杀奖励能量</li>
  * </ul>
- * 攻击元素判定与 {@link org.tp.tcdex.event.ElementalDamageEvents} 一致：
- * 棱镜共鸣优先，其次元素充能固化元素，否则动能。
+ *
+ * <p>攻击元素判定统一走 {@link PlayerAttackElement}，与伤害系统、元素爆发系统
+ * 使用同一份优先级链（此前三处各写一份，动能与五项之力的判定并不一致）。</p>
+ *
+ * <p><b>不对派生伤害重复计能</b>：反应/连携/DoT 产生的伤害若也进入本处，
+ * 一次引爆就能把双槽瞬间充满。</p>
  */
 @Mod.EventBusSubscriber(modid = Tcdex.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class TranscendenceEvents {
+
+    private TranscendenceEvents() {
+    }
 
     @SubscribeEvent(priority = EventPriority.NORMAL)
     public static void onPlayerAttackHit(LivingHurtEvent event) {
         if (event.getEntity().level().isClientSide || event.isCanceled()) {
             return;
         }
-        Player player = eventPlayer(event.getSource().getDirectEntity());
-        if (player == null) {
+        if (ModDamageSources.isDerivedDamage(event.getSource())) {
             return;
         }
-        Element element = heldAttackElement(player);
+        Player player = eventPlayer(event.getSource());
+        if (player == null || player == event.getEntity()) {
+            return;
+        }
+        Element element = PlayerAttackElement.resolve(player).element();
         TranscendenceManager.gainEnergy(player, element,
-                TranscendenceManager.HIT_GAIN, TranscendenceManager.HIT_GAIN_PRISM, TranscendenceManager.HIT_GAIN_OTHER);
+                TranscendenceManager.HIT_GAIN, TranscendenceManager.HIT_GAIN_PRISM,
+                TranscendenceManager.HIT_GAIN_OTHER);
         ElementEnergyManager.onPlayerAttack(player, element);
     }
 
@@ -49,44 +60,28 @@ public class TranscendenceEvents {
         if (event.getEntity().level().isClientSide) {
             return;
         }
-        Player player = eventPlayer(event.getSource().getDirectEntity());
-        if (player == null) {
+        Player player = eventPlayer(event.getSource());
+        if (player == null || player == event.getEntity()) {
             return;
         }
-        Element element = heldAttackElement(player);
+        Element element = PlayerAttackElement.resolve(player).element();
         TranscendenceManager.gainEnergy(player, element,
-                TranscendenceManager.KILL_GAIN, TranscendenceManager.KILL_GAIN_PRISM, TranscendenceManager.KILL_GAIN_OTHER);
+                TranscendenceManager.KILL_GAIN, TranscendenceManager.KILL_GAIN_PRISM,
+                TranscendenceManager.KILL_GAIN_OTHER);
         ElementEnergyManager.onPlayerKill(player, element);
     }
 
-    /** 事件直接来源 → 玩家（近战本人 / 弹射物归属者） */
-    private static Player eventPlayer(Entity direct) {
+    /** 伤害来源 → 玩家（近战本人 / 弹射物归属者 / 间接归属者） */
+    @Nullable
+    private static Player eventPlayer(DamageSource source) {
+        Entity direct = source.getDirectEntity();
         if (direct instanceof Player p) {
             return p;
         }
         if (direct instanceof Projectile projectile && projectile.getOwner() instanceof Player p) {
             return p;
         }
-        return null;
-    }
-
-    /** 玩家手持工具的当前攻击元素（主手优先；null = 动能/五项之力） */
-    private static Element heldAttackElement(Player player) {
-        if (TinkersBridgeHolder.isAvailable()) {
-            var bridge = TinkersBridgeHolder.get();
-            for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-                Element element = bridge.getWeaponElement(stack);
-                if (element != null) {
-                    return element;
-                }
-                if (bridge.isTinkersTool(stack)) {
-                    return null; // 动能武器（或五项之力）：光暗混合少量
-                }
-            }
-        }
-        return null;
-    }
-
-    private TranscendenceEvents() {
+        // 元素伤害/破盾爆炸等以玩家为 causingEntity 的间接伤害
+        return source.getEntity() instanceof Player p ? p : null;
     }
 }

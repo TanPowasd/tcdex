@@ -21,7 +21,7 @@ import org.tp.tcdex.api.IDamageModifierProvider;
 import org.tp.tcdex.api.IEntityLightLevelProvider;
 import org.tp.tcdex.api.IItemLightLevelProvider;
 import org.tp.tcdex.artifact.ArtifactManager;
-import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
+import org.tp.tcdex.api.TcdexTools;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -355,12 +355,12 @@ public final class LightLevelManager {
 
     /** 判断物品是否为匠魂可改造工具/盔甲 */
     public static boolean isTinkersItem(ItemStack stack) {
-        return TinkersBridgeHolder.isAvailable() && TinkersBridgeHolder.get().isTinkersTool(stack);
+        return TcdexTools.isAvailable() && TcdexTools.bridge().isTinkersTool(stack);
     }
 
     /** 判断是否为已经初始化的匠魂工具/盔甲 */
     public static boolean isTinkersToolOrArmor(ItemStack stack) {
-        return TinkersBridgeHolder.isAvailable() && TinkersBridgeHolder.get().isInitializedTool(stack);
+        return TcdexTools.isAvailable() && TcdexTools.bridge().isInitializedTool(stack);
     }
 
     /**
@@ -387,7 +387,7 @@ public final class LightLevelManager {
         if (!isTinkersToolOrArmor(stack)) {
             return 0;
         }
-        return TinkersBridgeHolder.get().getToolBaseLight(stack);
+        return TcdexTools.bridge().getToolBaseLight(stack);
     }
 
     /** 获取匠魂物品当前额外灌注光等（通过桥接层） */
@@ -395,13 +395,13 @@ public final class LightLevelManager {
         if (!isTinkersToolOrArmor(stack)) {
             return 0;
         }
-        return TinkersBridgeHolder.get().getToolInfusion(stack);
+        return TcdexTools.bridge().getToolInfusion(stack);
     }
 
     /** 获取物品最终光等 = 基础光等 + 灌注光等；若存在强制覆盖值则直接返回覆盖值；也支持附属 mod 注册的物品 */
     public static int getLightLevel(ItemStack stack) {
         if (isTinkersToolOrArmor(stack)) {
-            return (int) TinkersBridgeHolder.get().getToolLightLevel(stack);
+            return (int) TcdexTools.bridge().getToolLightLevel(stack);
         }
         for (IItemLightLevelProvider provider : ITEM_LIGHT_PROVIDERS) {
             if (provider.canProvide(stack)) {
@@ -418,7 +418,7 @@ public final class LightLevelManager {
     /** 强制将物品光等设置为指定值（匠魂写入覆盖值，自定义物品调用对应提供器） */
     public static void setLightLevel(ItemStack stack, int value) {
         if (isTinkersToolOrArmor(stack)) {
-            TinkersBridgeHolder.get().setToolLightLevel(stack, value);
+            TcdexTools.bridge().setToolLightLevel(stack, value);
             return;
         }
         for (IItemLightLevelProvider provider : ITEM_LIGHT_PROVIDERS) {
@@ -431,20 +431,20 @@ public final class LightLevelManager {
 
     /** 是否设置了强制光等覆盖值 */
     public static boolean hasLightLevelOverride(ItemStack stack) {
-        return isTinkersToolOrArmor(stack) && TinkersBridgeHolder.get().hasToolLightOverride(stack);
+        return isTinkersToolOrArmor(stack) && TcdexTools.bridge().hasToolLightOverride(stack);
     }
 
     /** 移除强制光等覆盖值，恢复为基础光等+灌注 */
     public static void removeLightLevelOverride(ItemStack stack) {
         if (isTinkersToolOrArmor(stack)) {
-            TinkersBridgeHolder.get().removeToolLightOverride(stack);
+            TcdexTools.bridge().removeToolLightOverride(stack);
         }
     }
 
     /** 给匠魂物品增加灌注光等，并写回物品 NBT */
     public static void addInfusionLevel(ItemStack stack, int amount) {
         if (isTinkersToolOrArmor(stack)) {
-            TinkersBridgeHolder.get().addToolInfusion(stack, amount);
+            TcdexTools.bridge().addToolInfusion(stack, amount);
         }
     }
 

@@ -2,12 +2,8 @@ package org.tp.tcdex.reaction.module;
 
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.Vec3;
-import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.reaction.ElementReaction;
 import org.tp.tcdex.reaction.ElementReactionModule;
 import org.tp.tcdex.reaction.ReactionContext;
@@ -17,6 +13,15 @@ import org.tp.tcdex.reaction.ReactionEffects;
  * 新星类反应模块：小范围爆发，造成伤害并把周围敌人向外推。
  */
 public class NovaReactionModule implements ElementReactionModule {
+
+    /** 未配置伤害/范围时的兜底值 */
+    private static final float DEFAULT_DAMAGE = 6.0f;
+    private static final float DEFAULT_RADIUS = 3.0f;
+    /** 范围溅射占主伤害的比例 */
+    private static final float SPLASH_RATIO = 0.6f;
+    /** 击退基础强度与 intensity 缩放 */
+    private static final float PUSH_BASE = 0.35f;
+    private static final float PUSH_PER_INTENSITY = 0.1f;
 
     private final ElementReaction reaction;
 
@@ -34,27 +39,14 @@ public class NovaReactionModule implements ElementReactionModule {
         LivingEntity target = context.getTarget();
         LivingEntity source = context.getSource();
         ElementReaction effective = context.getReaction();
-        float damage = effective.getDamage() > 0 ? effective.getDamage() : 6.0f;
-        float radius = effective.getRadius() > 0 ? effective.getRadius() : 3.0f;
-        float push = 0.35f + effective.getIntensity() * 0.1f;
+        float damage = effective.getDamage() > 0 ? effective.getDamage() : DEFAULT_DAMAGE;
+        float radius = effective.getRadius() > 0 ? effective.getRadius() : DEFAULT_RADIUS;
+        float push = PUSH_BASE + effective.getIntensity() * PUSH_PER_INTENSITY;
         Level level = context.getLevel();
 
-        DamageSource damageSource = source != null
-                ? ModDamageSources.element(source, effective.getAuraElement())
-                : target.damageSources().magic();
-        target.hurt(damageSource, damage);
-
-        for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class,
-                target.getBoundingBox().inflate(radius),
-                e -> e != target && e.isAlive() && !(e instanceof Player))) {
-            entity.hurt(damageSource, damage * 0.6f);
-            Vec3 away = entity.position().subtract(target.position());
-            if (away.lengthSqr() < 0.0001) {
-                continue;
-            }
-            entity.setDeltaMovement(entity.getDeltaMovement().add(away.normalize().scale(push)));
-            entity.hurtMarked = true;
-        }
+        ReactionEffects.damage(target, source, effective.getAuraElement(), damage);
+        ReactionEffects.damageAround(target, source, effective.getAuraElement(), damage * SPLASH_RATIO, radius);
+        ReactionEffects.pushEntities(target, radius, push);
 
         ReactionEffects.spawnParticles(target, effective.getAuraElement().getParticle());
         level.playSound(null, target.getX(), target.getY(), target.getZ(),

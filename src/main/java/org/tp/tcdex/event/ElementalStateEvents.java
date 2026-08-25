@@ -1,17 +1,10 @@
 package org.tp.tcdex.event;
 
 import com.mojang.logging.LogUtils;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
@@ -24,83 +17,102 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.slf4j.Logger;
 import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.api.ITinkersBridge;
+import org.tp.tcdex.api.TcdexTools;
 import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.debug.TcdexDebug;
+import org.tp.tcdex.element.Element;
 import org.tp.tcdex.element.ElementEffectRegistry;
 import org.tp.tcdex.element.ElementKeywordContext;
 import org.tp.tcdex.element.ElementKeywordRegistry;
 import org.tp.tcdex.element.ElementManager;
-import org.tp.tcdex.element.Element;
+import org.tp.tcdex.element.Elements;
 import org.tp.tcdex.energy.ElementEnergyManager;
-import org.tp.tcdex.integration.tinkers.TinkersBridgeHolder;
 import org.tp.tcdex.modifier.elemental.IElementalEntity;
 import org.tp.tcdex.reaction.ElementReactionEngine;
 import org.tp.tcdex.shield.PrismShieldConfig;
 
 import javax.annotation.Nullable;
-import java.util.List;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.HashMap;
-import org.tp.tcdex.element.Elements;
 
 /**
- * 元素状态受击联动（命运2 关键词结算）。
+ * 元素状态联动事件：护盾分配、关键词结算、怪物元素攻击、棱镜盾减免、死亡清理。
  *
- * <ul>
- *   <li>缚丝 STRAND：攻击者带缚丝标记 → 造成的伤害 -40%（Sever）</li>
- *   <li>冰影 STASIS：目标冻结中（层数满 100）受击 → 伤害 +50%（Shatter）</li>
- *   <li>虚空 VOID：目标受击 → Volatile 爆炸（10% 最大生命，AOE，吃元素抗性），目标自身吃一半</li>
- *   <li>电弧 ARC：目标受击 → Jolt 连锁闪电（2 格内最多 2 个目标，各 3.0 伤害）</li>
- *   <li>棱镜 PRISM：目标受击 → Refract 折射（本击 25% 溅射周围）</li>
- * </ul>
+ * <p><b>关键词结算</b>本身全部位于 {@link ElementKeywordRegistry}——本类只负责
+ * 从 Forge 事件构造上下文并按顺序调用（旧版在此类内保留了一整套
+ * Volatile/Jolt/Refract 的私有副本与常量，与注册表实现重复且已成死代码）。</p>
  *
- * <p>关键词结算数值可通过 Tinkers 词条桥接的 ELEMENTAL_KEYWORD 由工具词条链式调整
- * （倍率/伤害/半径），派发对象 = 事件中持有匠魂工具的玩家
- * （攻击者为玩家用攻击者的武器；Sever 反向结算用被攻击玩家的武器）。</p>
+ * <p><b>派生伤害不参与关键词结算</b>：DoT（scorch）与反应/连携派生伤害若走关键词管线，
+ * 会出现「灼烧被 Shatter 增伤 ×1.5」「灼烧被自己的 Sever 削减 ×0.6」
+ * 「灼烧每跳引爆一次 Volatile」等自相干扰行为。</p>
  */
 @Mod.EventBusSubscriber(modid = Tcdex.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class ElementalStateEvents {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** 缚丝 Sever：敌人带缚丝标记时造成的伤害 -40% */
-    private static final float SEVER_DAMAGE_MULTIPLIER = 0.6f;
-    /** 虚空 Volatile：爆炸 = 目标最大生命 × 10% */
-    private static final float VOLATILE_HEALTH_PERCENT = 0.1f;
-    /** 虚空爆炸半径 */
-    private static final float VOLATILE_RADIUS = 1.5f;
-    /** 电弧 Jolt：连锁伤害 */
-    private static final float JOLT_DAMAGE = 4.0f;
-    /** 电弧连锁半径 */
-    private static final float JOLT_RADIUS = 2.5f;
-    /** 电弧连锁目标上限 */
-    private static final int JOLT_TARGETS = 3;
-    /** 冰影 Shatter：冻结中受击增伤 */
-    private static final float SHATTER_MULTIPLIER = 1.5f;
-    /** 虚空 Weaken：带虚空标记的目标受到的伤害 +15% */
-    private static final float WEAKEN_MULTIPLIER = 1.15f;
-    /** 电弧 Blind：Jolt 连锁命中目标致盲时长（tick） */
-    private static final int BLIND_DURATION = 80;
     /** 护盾量占最大生命的比例 */
     private static final float SHIELD_HEALTH_PERCENT = 0.5f;
     /** 怪物元素攻击施加的层数缩放（怪物命中比玩家武器保守，标记型元素保底 1 层） */
     private static final float MONSTER_STACK_SCALE = 0.5f;
-    /** 棱镜 Refract：带标记目标受击时溅射本击伤害的比例 */
-    private static final float REFRACT_SPLASH_RATIO = 0.3f;
-    /** 棱镜折射溅射半径 */
-    private static final float REFRACT_RADIUS = 2.5f;
+    /** 元素使徒（多层护盾）出现概率 */
+    private static final float APOSTLE_CHANCE = 0.10f;
+    /** 主导元素扫描半径（同元素聚群时该元素护盾权重翻倍） */
+    private static final double DOMINANT_SCAN_RADIUS = 16.0;
 
-    /** 统计周围 radius 格内数量最多的元素怪物元素；没有则返回 null */
+    // ===== 护盾分配 =====
+
+    /**
+     * 怪物生成时分配元素护盾。
+     * 分配链：黑名单（绝对无盾）→ 附属 mod 提供器 → 加权随机（周围主导元素权重翻倍）。
+     */
+    @SubscribeEvent
+    public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide) {
+            return;
+        }
+        if (!(event.getEntity() instanceof LivingEntity living) || !ElementManager.isMonster(living)) {
+            return;
+        }
+        if (ElementManager.isShieldBlacklisted(living)) {
+            return;
+        }
+        Element element = ElementManager.getProviderShieldElement(living);
+        if (element == null) {
+            Element dominant = getDominantNearbyElement(living, DOMINANT_SCAN_RADIUS);
+            element = ElementManager.rollShieldElement(living.getRandom(), dominant);
+        }
+        if (element == null) {
+            return;
+        }
+        IElementalEntity data = IElementalEntity.of(living);
+        data.setShield(element, living.getMaxHealth() * SHIELD_HEALTH_PERCENT);
+        // 元素使徒：小概率拥有多层护盾
+        if (living.getRandom().nextFloat() < APOSTLE_CHANCE) {
+            data.setShieldLayers(2 + living.getRandom().nextInt(2));
+        }
+        if (TcdexDebug.isElementalEnabled()) {
+            LOGGER.info("[元素调试] {} 生成, 分配护盾: {} ({} 点)",
+                    living.getType().getDescription().getString(), element.getId(),
+                    living.getMaxHealth() * SHIELD_HEALTH_PERCENT);
+        }
+    }
+
+    /**
+     * 统计周围半径内数量最多的怪物护盾元素。
+     *
+     * <p>读取的是<b>护盾元素</b>而非攻击元素，且只统计已初始化护盾的实体——
+     * 不会因为扫描本身给周围怪物触发懒加载护盾分配。</p>
+     */
     @Nullable
     private static Element getDominantNearbyElement(LivingEntity self, double radius) {
         Map<Element, Integer> counts = new HashMap<>();
-        Level level = self.level();
-        for (LivingEntity other : level.getEntitiesOfClass(LivingEntity.class,
+        for (LivingEntity other : self.level().getEntitiesOfClass(LivingEntity.class,
                 self.getBoundingBox().inflate(radius),
                 e -> e != self && e.isAlive() && !(e instanceof Player) && ElementManager.isMonster(e))) {
             Element element = IElementalEntity.of(other).getShieldElement();
+            // 棱镜为 Boss 专属、水不进护盾池，不参与主导统计
             if (element != null && !Elements.PRISM.equals(element) && !Elements.TIDE.equals(element)) {
                 counts.merge(element, 1, Integer::sum);
             }
@@ -116,63 +128,22 @@ public class ElementalStateEvents {
         return best;
     }
 
+    // ===== 关键词结算 =====
+
     /**
-     * 怪物生成时分配元素护盾。
-     * 分配链：黑名单（绝对无盾）→ 附属 mod 提供器 → 加权随机（周围 16 格最多元素权重翻倍）。
+     * 命运2 关键词结算入口：Sever / Shatter / Weaken 改伤害，Volatile / Jolt / Refract 触发附加效果。
      */
-    @SubscribeEvent
-    public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
-        if (event.getLevel().isClientSide) {
-            return;
-        }
-        if (!(event.getEntity() instanceof LivingEntity living) || !ElementManager.isMonster(living)) {
-            return;
-        }
-        Element element = null;
-        if (!ElementManager.isShieldBlacklisted(living)) {
-            element = ElementManager.getProviderShieldElement(living);
-            if (element == null) {
-                // 周围 16 格内最多的元素怪物的元素，其生成权重翻倍
-                Element dominant = getDominantNearbyElement(living, 16.0);
-                element = ElementManager.rollShieldElement(living.getRandom(), dominant);
-            }
-        }
-        if (element != null) {
-            IElementalEntity.of(living).setShield(element, living.getMaxHealth() * SHIELD_HEALTH_PERCENT);
-            // 元素使徒：10% 概率拥有多层护盾
-            if (living.getRandom().nextFloat() < 0.10f) {
-                IElementalEntity.of(living).setShieldLayers(2 + living.getRandom().nextInt(2));
-            }
-            if (TcdexDebug.isElementalEnabled()) {
-                LOGGER.info("[元素调试] {} 生成, 分配护盾: {} ({}点)", living.getType().getDescription().getString(),
-                        element.getId(), living.getMaxHealth() * SHIELD_HEALTH_PERCENT);
-            }
-        }
-    }
-
-    /** 调试输出：发送给攻击者（玩家），同时写服务端日志 */
-    private static void debugChat(Entity source, String message) {
-        if (!TcdexDebug.isElementalEnabled()) {
-            return;
-        }
-        LOGGER.info(message);
-        if (source instanceof Player player) {
-            player.sendSystemMessage(Component.literal(message));
-        }
-    }
-
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onLivingHurt(LivingHurtEvent event) {
         LivingEntity target = event.getEntity();
-        Level level = target.level();
-        if (level.isClientSide || event.isCanceled()) {
+        if (target.level().isClientSide || event.isCanceled()) {
+            return;
+        }
+        // 派生伤害（DoT / 反应 / 连携）不参与关键词结算，避免自相干扰
+        if (ModDamageSources.isDerivedDamage(event.getSource())) {
             return;
         }
 
-        IElementalEntity targetData = IElementalEntity.of(target);
-
-        // 缚丝 Sever：攻击者带缚丝标记 → 造成伤害 -40%（倍率可被词条调整；
-        // 反向结算：攻击者是怪物时用被攻击玩家的武器增强防御）
         Entity sourceEntity = event.getSource().getEntity();
         Element attackElement = ModDamageSources.getElement(event.getSource());
 
@@ -181,42 +152,66 @@ public class ElementalStateEvents {
                 target, Elements.MOON, attackElement, event.getAmount(),
                 sourceEntity instanceof LivingEntity living ? living : null);
 
-        // 阶段 2：Shatter / Weaken / Sever 已迁入 ElementKeywordRegistry
-        event.setAmount(ElementKeywordRegistry.get(Elements.STRAND)
-                .modifyHurt(keywordContext(sourceEntity, target, Elements.STRAND, event.getAmount())));
-        event.setAmount(ElementKeywordRegistry.get(Elements.STASIS)
-                .modifyHurt(keywordContext(sourceEntity, target, Elements.STASIS, event.getAmount())));
-        event.setAmount(ElementKeywordRegistry.get(Elements.VOID)
-                .modifyHurt(keywordContext(sourceEntity, target, Elements.VOID, event.getAmount())));
+        // 伤害修正类关键词：缚丝 Sever（攻击者侧）→ 冰影 Shatter → 虚空 Weaken
+        float amount = event.getAmount();
+        amount = ElementKeywordRegistry.get(Elements.STRAND)
+                .modifyHurt(keywordContext(sourceEntity, target, Elements.STRAND, amount));
+        amount = ElementKeywordRegistry.get(Elements.STASIS)
+                .modifyHurt(keywordContext(sourceEntity, target, Elements.STASIS, amount));
+        amount = ElementKeywordRegistry.get(Elements.VOID)
+                .modifyHurt(keywordContext(sourceEntity, target, Elements.VOID, amount));
 
-        // 阶段 2：Volatile / Jolt / Refract 已迁入 ElementKeywordRegistry
-        event.setAmount(event.getAmount() + ElementKeywordRegistry.get(Elements.VOID)
-                .onHurtEffect(keywordContext(sourceEntity, target, Elements.VOID, event.getAmount())));
+        // 附加效果类关键词：虚空 Volatile 的自伤回加到本击，电能 Jolt / 棱镜 Refract 只有外部效果
+        amount += ElementKeywordRegistry.get(Elements.VOID)
+                .onHurtEffect(keywordContext(sourceEntity, target, Elements.VOID, amount));
         ElementKeywordRegistry.get(Elements.ARC)
-                .onHurtEffect(keywordContext(sourceEntity, target, Elements.ARC, event.getAmount()));
+                .onHurtEffect(keywordContext(sourceEntity, target, Elements.ARC, amount));
         ElementKeywordRegistry.get(Elements.PRISM)
-                .onHurtEffect(keywordContext(sourceEntity, target, Elements.PRISM, event.getAmount()));
+                .onHurtEffect(keywordContext(sourceEntity, target, Elements.PRISM, amount));
+
+        event.setAmount(Math.max(0.0f, amount));
     }
 
-    private static ElementKeywordContext keywordContext(Entity sourceEntity, LivingEntity target,
-                                                          Element element, float amount) {
+    /** 构造关键词上下文（含匠魂 ELEMENTAL_KEYWORD hook 派发闭包） */
+    private static ElementKeywordContext keywordContext(@Nullable Entity sourceEntity, LivingEntity target,
+                                                        Element element, float amount) {
         ItemStack tool = findEventTool(sourceEntity, target);
         LivingEntity attacker = sourceEntity instanceof LivingEntity living ? living : null;
         return new ElementKeywordContext(target, attacker, tool, element, amount,
-                base -> dispatchMultiplier(tool, element, base),
-                base -> dispatchDamage(tool, element, base),
-                base -> dispatchRadius(tool, element, base));
+                base -> dispatchKeyword(tool, element, base, KeywordChannel.MULTIPLIER),
+                base -> dispatchKeyword(tool, element, base, KeywordChannel.DAMAGE),
+                base -> dispatchKeyword(tool, element, base, KeywordChannel.RADIUS));
     }
 
-    // ===== ELEMENTAL_KEYWORD hook 派发 =====
+    /** 关键词 hook 的三个数值通道 */
+    private enum KeywordChannel {
+        MULTIPLIER, DAMAGE, RADIUS
+    }
 
     /**
-     * 定位事件中玩家持有的匠魂工具（用于关键词 hook 派发）：
-     * 攻击者为玩家（或玩家弹射物）→ 攻击者的武器；否则被攻击目标为玩家 → 其武器（Sever 反向结算）；
-     * 都不是（怪物互殴等）→ null（不派发，用默认值）。
+     * 关键词数值派发：把倍率/伤害/半径三份几乎相同的样板收敛为一处。
+     */
+    private static float dispatchKeyword(@Nullable ItemStack tool, Element keyword, float value,
+                                         KeywordChannel channel) {
+        if (tool == null || !TcdexTools.isAvailable()) {
+            return value;
+        }
+        var bridge = TcdexTools.bridge();
+        return switch (channel) {
+            case MULTIPLIER -> bridge.modifyKeywordMultiplier(tool, keyword, value);
+            case DAMAGE -> bridge.modifyKeywordDamage(tool, keyword, value);
+            case RADIUS -> bridge.modifyKeywordRadius(tool, keyword, value);
+        };
+    }
+
+    /**
+     * 定位事件中玩家持有的匠魂工具（用于关键词 hook 派发）。
+     *
+     * <p>攻击者为玩家（或玩家弹射物）→ 攻击者的武器；否则被攻击目标为玩家 → 其武器
+     * （Sever 反向结算）；都不是（怪物互殴等）→ null，使用默认值。</p>
      */
     @Nullable
-    private static ItemStack findEventTool(Entity sourceEntity, LivingEntity target) {
+    private static ItemStack findEventTool(@Nullable Entity sourceEntity, LivingEntity target) {
         Player player = null;
         if (sourceEntity instanceof Player p) {
             player = p;
@@ -225,47 +220,10 @@ public class ElementalStateEvents {
         } else if (target instanceof Player p) {
             player = p;
         }
-        return player == null ? null : heldTool(player);
+        return player == null ? null : TcdexTools.firstHeldUsable(player);
     }
 
-    /** 玩家主手/副手第一个可用匠魂工具（主手优先） */
-    @Nullable
-    private static ItemStack heldTool(Player player) {
-        if (!TinkersBridgeHolder.isAvailable()) {
-            return null;
-        }
-        ITinkersBridge bridge = TinkersBridgeHolder.get();
-        for (ItemStack stack : List.of(player.getMainHandItem(), player.getOffhandItem())) {
-            if (bridge.isUsableTinkersTool(stack)) {
-                return stack;
-            }
-        }
-        return null;
-    }
-
-    /** 关键词倍率派发：工具上所有词条链式调整 */
-    private static float dispatchMultiplier(@Nullable ItemStack tool, Element keyword, float value) {
-        if (tool == null || !TinkersBridgeHolder.isAvailable()) {
-            return value;
-        }
-        return TinkersBridgeHolder.get().modifyKeywordMultiplier(tool, keyword, value);
-    }
-
-    /** 关键词伤害派发：工具上所有词条链式调整 */
-    private static float dispatchDamage(@Nullable ItemStack tool, Element keyword, float value) {
-        if (tool == null || !TinkersBridgeHolder.isAvailable()) {
-            return value;
-        }
-        return TinkersBridgeHolder.get().modifyKeywordDamage(tool, keyword, value);
-    }
-
-    /** 关键词半径派发：工具上所有词条链式调整 */
-    private static float dispatchRadius(@Nullable ItemStack tool, Element keyword, float value) {
-        if (tool == null || !TinkersBridgeHolder.isAvailable()) {
-            return value;
-        }
-        return TinkersBridgeHolder.get().modifyKeywordRadius(tool, keyword, value);
-    }
+    // ===== 怪物元素攻击 =====
 
     /**
      * 元素怪物：带元素护盾的怪物（攻击元素 = 护盾元素，同源）命中玩家时，
@@ -278,22 +236,15 @@ public class ElementalStateEvents {
     public static void onMonsterAttackPlayer(LivingHurtEvent event) {
         LivingEntity target = event.getEntity();
         Level level = target.level();
-        if (level.isClientSide) {
+        if (level.isClientSide || !(target instanceof Player player) || !ElementManager.isAttackEnabled()) {
             return;
         }
-        if (!(target instanceof Player)) {
-            return; // 只对玩家施加（元素怪物攻击目标为玩家）
-        }
-        if (!ElementManager.isAttackEnabled()) {
-            return;
-        }
-        // 伤害来源：近战为怪物本人，远程为射出弹射物的怪物（箭/火球/光束）
+        // 伤害来源：近战为怪物本人，远程为射出弹射物的怪物
         Entity causer = event.getSource().getEntity();
         if (!(causer instanceof LivingEntity attacker) || attacker instanceof Player) {
             return;
         }
-        // 元素攻击与元素护盾同源分配，攻击元素在护盾分配时固化；
-        // 黑名单生物无护盾 → 无元素攻击；护盾被打破后攻击元素保留
+        // 元素攻击与元素护盾同源；黑名单生物无护盾 → 无元素攻击
         if (ElementManager.isShieldBlacklisted(attacker)) {
             return;
         }
@@ -301,24 +252,23 @@ public class ElementalStateEvents {
         if (element == null) {
             return;
         }
-        // 命中概率（1.0 = 每次命中必施加）
-        if (ElementManager.getAttackChance() < 1.0f && level.random.nextFloat() >= ElementManager.getAttackChance()) {
+        if (ElementManager.getAttackChance() < 1.0f
+                && level.random.nextFloat() >= ElementManager.getAttackChance()) {
             return;
         }
 
-        // 先尝试元素反应，再施加怪物元素攻击附着
+        // 先尝试元素反应（消耗玩家身上已有附着），再施加本次附着
         ElementReactionEngine.tryTriggerReaction(target, element, attacker);
 
-        // 施加元素状态：层数按怪物系数缩放（标记型元素保底 1 层），时长同玩家武器
         float stacks = Math.max(1.0f, element.getStacksPerHit() * MONSTER_STACK_SCALE);
         IElementalEntity.of(target).addElementState(element, stacks, element.getStateDuration());
 
         // 玩家受到元素伤害时获得少量元素能量
-        ElementEnergyManager.onPlayerDamagedByElement((Player) target, element);
+        ElementEnergyManager.onPlayerDamagedByElement(player, element);
 
-        // 粒子反馈
         if (level instanceof ServerLevel serverLevel) {
-            serverLevel.sendParticles(element.getParticle(), target.getX(), target.getY() + 1.0, target.getZ(), 12, 0.3, 0.3, 0.3, 0.1);
+            serverLevel.sendParticles(element.getParticle(),
+                    target.getX(), target.getY() + 1.0, target.getZ(), 12, 0.3, 0.3, 0.3, 0.1);
         }
         debugChat(target, String.format(Locale.ROOT,
                 "[元素调试] 元素怪物 %s 命中 %s, 施加 %s 状态 (%.0f 层)",
@@ -326,22 +276,17 @@ public class ElementalStateEvents {
                 element.getId(), stacks));
     }
 
-    /** 目标死亡时清理元素状态（避免残留） */
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onLivingDeath(LivingDeathEvent event) {
-        if (!event.getEntity().level().isClientSide) {
-            IElementalEntity.of(event.getEntity()).getAllElementStates().clear();
-        }
-    }
+    // ===== 棱镜盾非玩家伤害路径 =====
 
     /**
-     * 棱镜盾非玩家伤害路径（凋零 / 末影龙 Boss 专属）：
+     * 棱镜盾（凋灵 / 末影龙 Boss 专属）对非玩家伤害的减免。
+     *
      * <ul>
-     *   <li>玩家攻击被 ElementalDamageEvents.handlePrismShield 完全吸收（磨损护盾，破盾前打不到血量），
-     *       本事件跳过被取消的原伤害事件，不参与玩家攻击结算</li>
-     *   <li>非玩家伤害（环境/灼烧 DoT/怪物互殴）：直接伤血，按 动能 90% / 其他非棱镜 50% 减免</li>
+     *   <li>玩家攻击由 {@code ElementalDamageEvents.handlePrismShield} 完全吸收
+     *       （事件已取消，本处跳过）；</li>
+     *   <li>非玩家伤害（环境 / DoT / 怪物互殴）：直接伤血，按动能 / 其他非棱镜比例减免。</li>
      * </ul>
-     * 任何未取消的伤害都重置棱镜盾脱战计时（脱战 10 秒后回复）。
+     * 任何未取消的伤害都重置棱镜盾脱战计时。
      */
     @SubscribeEvent(priority = EventPriority.NORMAL)
     public static void onPrismShieldDamage(LivingHurtEvent event) {
@@ -350,28 +295,25 @@ public class ElementalStateEvents {
         if (level.isClientSide || event.isCanceled()) {
             return;
         }
-        IElementalEntity targetData = IElementalEntity.of(target);
-        if (!Elements.PRISM.equals(targetData.getShieldElement())) {
+        IElementalEntity data = IElementalEntity.of(target);
+        if (!Elements.PRISM.equals(data.getShieldElement())) {
             return;
         }
 
-        // 任何伤害都重置棱镜盾脱战计时（含盾值 0 期间——非棱镜打穿后回复中被打也会中断回复）
-        targetData.markShieldHit(level.getGameTime());
+        // 任何伤害都重置脱战计时（含盾值 0 期间——回复中被打也应中断回复）
+        data.markShieldHit(level.getGameTime());
 
-        // 盾值 0（非棱镜打穿后、回复前）：不减免，正常伤血
-        if (targetData.getShieldAmount() <= 0) {
-            return;
+        if (data.getShieldAmount() <= 0) {
+            return; // 盾已破且未回复：正常伤血
         }
-
-        // 棱镜伤害不减免（匹配破盾结算）
         if (event.getSource().is(ModDamageSources.PRISM_DAMAGE_TYPE)) {
-            return;
+            return; // 棱镜伤害不减免（匹配破盾结算）
         }
 
-        // 动能伤害减免 90%，其余非棱镜伤害减免 50%（配置化，见 PrismShieldConfig）
         float original = event.getAmount();
         float reduction = event.getSource().is(ModDamageSources.KINETIC_DAMAGE_TYPE)
-                ? PrismShieldConfig.getKineticReduction() : PrismShieldConfig.getElementReduction();
+                ? PrismShieldConfig.getKineticReduction()
+                : PrismShieldConfig.getElementReduction();
         event.setAmount(original * reduction);
         debugChat(event.getSource().getEntity(), String.format(Locale.ROOT,
                 "[元素调试] 棱镜盾: %s 减免 %.0f%% (%.2f → %.2f)",
@@ -379,50 +321,31 @@ public class ElementalStateEvents {
                 original, event.getAmount()));
     }
 
-    /** Volatile 爆炸：对周围实体造成伤害（不包含自身与玩家，命运2：挥发爆炸不伤玩家） */
-    private static void explodeAround(LivingEntity center, float damage, float radius) {
-        Level level = center.level();
-        DamageSource source = center.damageSources().indirectMagic(center, null);
-        for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, center.getBoundingBox().inflate(radius), e -> e != center && e.isAlive() && !(e instanceof Player))) {
-            entity.hurt(source, damage);
-        }
-        level.playSound(null, center.getX(), center.getY(), center.getZ(), SoundEvents.GENERIC_EXPLODE, SoundSource.HOSTILE, 0.6F, 1.2F);
-        if (level instanceof ServerLevel serverLevel) {
-            serverLevel.sendParticles(ParticleTypes.POOF, center.getX(), center.getY() + 0.5, center.getZ(), 10, 0.3, 0.3, 0.3, 0.02);
+    // ===== 死亡清理 =====
+
+    /**
+     * 目标死亡时清理元素状态（避免残留到实体复用/掉落结算）。
+     *
+     * <p>优先级为 {@code LOWEST} 且此处<b>只清元素状态</b>：击杀相关的状态读取
+     * （吞噬、Amplified 等）同样在 LOWEST，两者顺序不确定，因此那些系统改为
+     * 在自己的处理器里直接读取，不依赖本处清理时机。</p>
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onLivingDeath(LivingDeathEvent event) {
+        LivingEntity entity = event.getEntity();
+        if (!entity.level().isClientSide) {
+            IElementalEntity.of(entity).getAllElementStates().clear();
         }
     }
 
-    /** Jolt 连锁闪电：半径内最多 2 个其他实体受到电弧伤害 + 致盲（Blind，不含玩家） */
-    private static void joltChain(LivingEntity center, float damage, float radius) {
-        Level level = center.level();
-        DamageSource source = center.damageSources().indirectMagic(center, null);
-        int count = 0;
-        for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, center.getBoundingBox().inflate(radius), e -> e != center && e.isAlive() && !(e instanceof Player))) {
-            if (count >= JOLT_TARGETS) {
-                break;
-            }
-            entity.hurt(source, damage);
-            // Blind：连锁命中目标致盲 + 丢失攻击目标
-            entity.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, BLIND_DURATION, 0, false, true));
-            if (entity instanceof Mob mob) {
-                mob.setTarget(null);
-            }
-            if (level instanceof ServerLevel serverLevel) {
-                serverLevel.sendParticles(ParticleTypes.ELECTRIC_SPARK, entity.getX(), entity.getY() + 0.8, entity.getZ(), 6, 0.2, 0.2, 0.2, 0.05);
-            }
-            count++;
+    /** 调试输出：发送给攻击者（玩家），同时写服务端日志 */
+    private static void debugChat(@Nullable Entity source, String message) {
+        if (!TcdexDebug.isElementalEnabled()) {
+            return;
         }
-    }
-
-    /** 棱镜折射溅射：对周围生物造成本击部分伤害（不含玩家，命运2 语义） */
-    private static void refractAround(LivingEntity center, float damage, float radius) {
-        Level level = center.level();
-        DamageSource source = center.damageSources().indirectMagic(center, null);
-        for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, center.getBoundingBox().inflate(radius), e -> e != center && e.isAlive() && !(e instanceof Player))) {
-            entity.hurt(source, damage);
-        }
-        if (level instanceof ServerLevel serverLevel) {
-            serverLevel.sendParticles(ParticleTypes.FIREWORK, center.getX(), center.getY() + 0.5, center.getZ(), 8, 0.3, 0.3, 0.3, 0.02);
+        LOGGER.info(message);
+        if (source instanceof Player player) {
+            player.sendSystemMessage(Component.literal(message));
         }
     }
 }

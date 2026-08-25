@@ -63,13 +63,20 @@ public class ElementalModifier extends TcdexBaseModifier {
 
     /**
      * 获取工具固化的元素：已固化直接返回；未固化则按权重随机分配并写入工具 NBT（不可改变）。
-     * <b>仅服务端调用</b>（命中/伤害转化路径），写入后需调用方 updateStack 保存。
+     *
+     * <p><b>仅服务端调用</b>（命中/伤害转化路径），写入后需调用方 updateStack 保存。
+     * 随机源使用调用方传入的世界随机源——旧实现每次都 {@code RandomSource.create()}
+     * 新建一个由系统熵播种的随机源，既有额外开销，也让结果不可复现（测试/种子无关）。</p>
+     *
+     * @param random 世界随机源
      */
-    public Element getElement(IToolStackView tool) {
+    public Element getElement(IToolStackView tool, RandomSource random) {
         Element element = parseElement(tool.getPersistentData().getString(ELEMENT_KEY));
         if (element == null) {
-            element = ElementManager.rollElement(RandomSource.create());
-            tool.getPersistentData().putString(ELEMENT_KEY, element.getId());
+            element = ElementManager.rollElement(random);
+            if (element != null) {
+                tool.getPersistentData().putString(ELEMENT_KEY, element.getId());
+            }
         }
         return element;
     }
@@ -78,9 +85,9 @@ public class ElementalModifier extends TcdexBaseModifier {
      * 从弹射物携带的工具数据读取固化元素（只读，不写入——远程路径由伤害转化事件固化）。
      * 未固化时按权重随机返回（不影响攻击类型判定）。
      */
-    public Element getElement(ModDataNBT persistentData) {
+    public Element getElement(ModDataNBT persistentData, RandomSource random) {
         Element element = parseElement(persistentData.getString(ELEMENT_KEY));
-        return element != null ? element : ElementManager.rollElement(RandomSource.create());
+        return element != null ? element : ElementManager.rollElement(random);
     }
 
     /** 显示名：已固化则附加元素名（只读，避免客户端固化与服务端不一致） */
@@ -117,7 +124,7 @@ public class ElementalModifier extends TcdexBaseModifier {
         }
         // 首次调用时随机并写入工具 NBT；已固化则跳过写回，避免每 tick 更新物品
         boolean wasCharged = parseElement(tool.getPersistentData().getString(ELEMENT_KEY)) != null;
-        getElement(tool);
+        getElement(tool, world.random);
         if (!wasCharged && tool instanceof ToolStack toolStack) {
             toolStack.updateStack(stack);
         }
@@ -135,17 +142,9 @@ public class ElementalModifier extends TcdexBaseModifier {
         return ModifierExclusivity.validate(tool, modifier);
     }
 
-    /** 按元素 id 解析元素类型（solar/arc/void/stasis/strand），无效返回 null */
+    /** 按元素 id 解析元素类型；无效返回 null（走注册表哈希索引，O(1)） */
     public static Element parseElement(String id) {
-        if (id == null || id.isEmpty()) {
-            return null;
-        }
-        for (Element type : ElementRegistry.allElements()) {
-            if (type.getId().equals(id)) {
-                return type;
-            }
-        }
-        return null;
+        return ElementManager.parseElement(id);
     }
 
     /**
@@ -199,7 +198,7 @@ public class ElementalModifier extends TcdexBaseModifier {
         if (attacker == null || target == null) {
             return;
         }
-        applyElement(tool, attacker, getElement(tool), target);
+        applyElement(tool, attacker, getElement(tool, attacker.level().random), target);
     }
 
     @Override
@@ -209,7 +208,7 @@ public class ElementalModifier extends TcdexBaseModifier {
         if (attacker == null || target == null) {
             return false;
         }
-        applyElement(null, attacker, getElement(persistentData), target);
+        applyElement(null, attacker, getElement(persistentData, attacker.level().random), target);
         return false;
     }
 

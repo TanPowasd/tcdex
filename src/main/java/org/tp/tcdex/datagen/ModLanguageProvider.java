@@ -153,6 +153,7 @@ public class ModLanguageProvider extends LanguageProvider {
         add("death.attack.tcdex.moon", "%1$s was eclipsed by the Moon");
         add("death.attack.tcdex.sinkstar", "%1$s was crushed by a falling star");
         add("death.attack.tcdex.mistflow", "%1$s was scattered by the mistflow");
+        add("death.attack.tcdex.tide", "%1$s was drowned by the tide");
         add("death.attack.tcdex.prism", "%1$s was shattered by prismatic light");
 
         add("tooltip.tcdex.light_level", "Light: %s");
@@ -300,6 +301,7 @@ public class ModLanguageProvider extends LanguageProvider {
         add("death.attack.tcdex.moon", "%1$s 被月蚀吞噬");
         add("death.attack.tcdex.sinkstar", "%1$s 被落星压碎");
         add("death.attack.tcdex.mistflow", "%1$s 被岚流卷散");
+        add("death.attack.tcdex.tide", "%1$s 被潮水淹没");
         add("death.attack.tcdex.prism", "%1$s 被棱镜之光折射湮灭");
 
         add("tooltip.tcdex.light_level", "光等: %s");

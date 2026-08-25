@@ -53,13 +53,20 @@ public final class ChainTitleHud {
     private ChainTitleHud() {
     }
 
-    /** 收到服务端推送（网络线程 enqueueWork 调用） */
+    /** 收到服务端推送（已在主线程 enqueueWork 中调用；上限防御异常高频推送） */
     public static void push(Component text, int color, int kind) {
         synchronized (QUEUE) {
             QUEUE.add(new Title(text, color, kind, System.currentTimeMillis()));
             while (QUEUE.size() > MAX_STACKED) {
                 QUEUE.remove(0);
             }
+        }
+    }
+
+    /** 切换世界/断线时清空 */
+    public static void clear() {
+        synchronized (QUEUE) {
+            QUEUE.clear();
         }
     }
 

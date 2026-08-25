@@ -27,7 +27,16 @@ public interface ElementStateHolder {
 
     float consumeAura(Element type, float amount);
 
-    long getLastReactionTime(Element type);
+    /**
+     * 获取某元素与指定对手元素上次成功反应的世界时间（0 = 从未反应）。
+     *
+     * <p>冷却按「元素对」记录，避免同一附着元素上的不同反应互相锁定。</p>
+     */
+    long getReactionTime(Element type, Element other);
 
-    void markReaction(Element type, long gameTime);
+    /** 记录某元素对的反应时间（双向写入，任意查询顺序都能命中） */
+    void markReaction(Element type, Element other, long gameTime);
+
+    /** 最近一次参与任意反应的时间（调试/展示用） */
+    long getLastReactionTime(Element type);
 }

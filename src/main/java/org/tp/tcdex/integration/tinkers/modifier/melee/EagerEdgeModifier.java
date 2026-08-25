@@ -10,11 +10,14 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.integration.tinkers.modifier.base.TcdexBaseModifier;
+import org.tp.tcdex.util.PlayerTargeting;
 import slimeknights.tconstruct.library.modifiers.ModifierEntry;
 import slimeknights.tconstruct.library.modifiers.ModifierId;
 import slimeknights.tconstruct.library.modifiers.ModifierManager;
 import slimeknights.tconstruct.library.tools.context.ToolAttackContext;
 import slimeknights.tconstruct.library.tools.nbt.IToolStackView;
+
+import javax.annotation.Nullable;
 
 /**
  * 命运2风格词条：急切刀锋（Eager Edge）。
@@ -84,7 +87,7 @@ public class EagerEdgeModifier extends TcdexBaseModifier {
     @Override
     protected void modifierAfterMeleeHit(IToolStackView tool, ModifierEntry modifier, ToolAttackContext context, float damageDealt) {
         LivingEntity attacker = context.getAttacker();
-        if (attacker == null || attacker.level().isClientSide || !(attacker instanceof Player player)) {
+        if (!(attacker instanceof Player player) || attacker.level().isClientSide) {
             return;
         }
 
@@ -98,24 +101,45 @@ public class EagerEdgeModifier extends TcdexBaseModifier {
             return;
         }
 
-        LivingEntity target = context.getLivingTarget();
-        if (target != null) {
-            // 突进到目标面前
-            Vec3 toTarget = target.position().subtract(player.position());
-            if (toTarget.lengthSqr() > 0.0001) {
-                toTarget = toTarget.normalize();
-                double x = target.getX() - toTarget.x * TARGET_FRONT_DISTANCE;
-                double z = target.getZ() - toTarget.z * TARGET_FRONT_DISTANCE;
-                player.teleportTo(x, target.getY(), z);
-            }
-        } else {
-            // 无目标时向前突进
-            Vec3 look = player.getLookAngle();
-            Vec3 pos = player.position().add(look.scale(DASH_DISTANCE));
-            player.teleportTo(pos.x, pos.y, pos.z);
+        Vec3 destination = resolveDash(player, context.getLivingTarget());
+        if (destination == null) {
+            return; // 路线被阻挡：不消耗 buff，玩家可再尝试
         }
+        player.teleportTo(destination.x, destination.y, destination.z);
 
         playerData.putLong(COOLDOWN_UNTIL_KEY, now + COOLDOWN_TICKS);
         playerData.remove(BUFF_UNTIL_KEY);
+    }
+
+    /**
+     * 计算突进终点：有目标则冲到目标身前，否则向视线方向冲刺。
+     *
+     * <p><b>视线遮挡校验</b>：旧实现直接 {@code teleportTo}，玩家可以借急切刀锋
+     * 穿墙、穿基岩——这是可复现的位移穿模利用。现在用与准星检测同一套
+     * {@link PlayerTargeting#hasClearLineOfSight} 校验路线，被阻挡则本次不位移
+     * 且不消耗 buff。</p>
+     *
+     * @return 终点坐标；被阻挡返回 null
+     */
+    @Nullable
+    private static Vec3 resolveDash(Player player, @Nullable LivingEntity target) {
+        Vec3 origin = player.getEyePosition();
+        Vec3 destination;
+        if (target != null) {
+            Vec3 toTarget = target.position().subtract(player.position());
+            if (toTarget.lengthSqr() <= 0.0001) {
+                return null;
+            }
+            Vec3 direction = toTarget.normalize();
+            destination = new Vec3(
+                    target.getX() - direction.x * TARGET_FRONT_DISTANCE,
+                    target.getY(),
+                    target.getZ() - direction.z * TARGET_FRONT_DISTANCE);
+        } else {
+            destination = player.position().add(player.getLookAngle().scale(DASH_DISTANCE));
+        }
+        // 以眼高做视线检测（脚部坐标可能嵌在地面里，必然判定为遮挡）
+        Vec3 destinationEye = destination.add(0, player.getEyeHeight(), 0);
+        return PlayerTargeting.hasClearLineOfSight(player.level(), origin, destinationEye) ? destination : null;
     }
 }

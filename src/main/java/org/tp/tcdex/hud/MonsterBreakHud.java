@@ -21,7 +21,6 @@ import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.element.Element;
 
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 import org.tp.tcdex.element.ElementManager;
 
@@ -181,7 +180,7 @@ public class MonsterBreakHud {
         return 0xFF000000 | (r << 16) | (g << 8) | bl;
     }
 
-    /** 惰性清理：移除已不存在的实体缓存（每帧遍历，缓存通常很小） */
+    /** 惰性清理：移除已不存在的实体缓存（每客户端 tick 一次，缓存通常很小） */
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) {
@@ -192,12 +191,6 @@ public class MonsterBreakHud {
             CACHE.clear();
             return;
         }
-        Iterator<Map.Entry<Integer, CombatInfo>> it = CACHE.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<Integer, CombatInfo> entry = it.next();
-            if (mc.level.getEntity(entry.getKey()) == null) {
-                it.remove();
-            }
-        }
+        CACHE.keySet().removeIf(id -> mc.level.getEntity(id) == null);
     }
 }

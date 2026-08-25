@@ -22,7 +22,13 @@ import org.tp.tcdex.effect.TcdexEffects;
 @Mod.EventBusSubscriber(modid = Tcdex.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class DevourEvents {
 
-    @SubscribeEvent(priority = EventPriority.LOWEST)
+    /**
+     * 击杀触发吞噬回血。
+     *
+     * <p>优先级 {@code NORMAL}：与元素状态清理（{@code LOWEST}）解耦，
+     * 避免同级事件顺序未定义导致的间歇失效。</p>
+     */
+    @SubscribeEvent(priority = EventPriority.NORMAL)
     public static void onKill(LivingDeathEvent event) {
         if (event.getEntity().level().isClientSide) {
             return;

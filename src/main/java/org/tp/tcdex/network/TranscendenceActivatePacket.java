@@ -1,7 +1,6 @@
 package org.tp.tcdex.network;
 
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkEvent;
 import org.tp.tcdex.transcendence.TranscendenceManager;
 
@@ -9,7 +8,9 @@ import java.util.function.Supplier;
 
 /**
  * 激活超越请求包（客户端 → 服务端，按键触发）。
- * 服务端校验双槽已满后激活 Transcendence 爆发。
+ *
+ * <p>服务端权威：{@link TranscendenceManager#tryActivate} 自行校验「双槽已满且未激活」，
+ * 客户端只能请求、不能决定结果。</p>
  */
 public class TranscendenceActivatePacket {
 
@@ -24,12 +25,7 @@ public class TranscendenceActivatePacket {
     }
 
     public static void handle(TranscendenceActivatePacket msg, Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() -> {
-            ServerPlayer player = ctx.get().getSender();
-            if (player != null) {
-                TranscendenceManager.tryActivate(player, player.level().getGameTime());
-            }
-        });
-        ctx.get().setPacketHandled(true);
+        PacketHandler.handleOnServer(ctx,
+                sender -> TranscendenceManager.tryActivate(sender, sender.level().getGameTime()));
     }
 }

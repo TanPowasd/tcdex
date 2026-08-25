@@ -4,10 +4,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
 import org.tp.tcdex.hud.FloatingWorldTextHud;
 
@@ -52,9 +49,7 @@ public class WorldFloatingTextPacket {
     }
 
     public static void handle(WorldFloatingTextPacket msg, Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() ->
-                DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                        () -> () -> FloatingWorldTextHud.add(msg.dimension, msg.x, msg.y, msg.z, msg.text)));
-        ctx.get().setPacketHandled(true);
+        PacketHandler.handleOnClient(ctx,
+                () -> FloatingWorldTextHud.add(msg.dimension, msg.x, msg.y, msg.z, msg.text));
     }
 }

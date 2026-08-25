@@ -1,7 +1,6 @@
 package org.tp.tcdex.network;
 
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkEvent;
 import org.tp.tcdex.energy.ElementEnergyManager;
 
@@ -9,7 +8,9 @@ import java.util.function.Supplier;
 
 /**
  * 元素爆发激活请求包（客户端 → 服务端，按键触发）。
- * 服务端校验能量满后释放当前武器对应的七元素爆发。
+ *
+ * <p>服务端权威：{@link ElementEnergyManager#tryActivateBurst} 自行校验能量与冷却，
+ * 洪泛该包无法绕过任何条件。</p>
  */
 public class ElementBurstActivatePacket {
 
@@ -24,12 +25,7 @@ public class ElementBurstActivatePacket {
     }
 
     public static void handle(ElementBurstActivatePacket msg, Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() -> {
-            ServerPlayer player = ctx.get().getSender();
-            if (player != null) {
-                ElementEnergyManager.tryActivateBurst(player, player.level().getGameTime());
-            }
-        });
-        ctx.get().setPacketHandled(true);
+        PacketHandler.handleOnServer(ctx,
+                sender -> ElementEnergyManager.tryActivateBurst(sender, sender.level().getGameTime()));
     }
 }

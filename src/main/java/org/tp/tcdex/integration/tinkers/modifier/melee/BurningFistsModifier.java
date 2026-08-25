@@ -96,7 +96,14 @@ public class BurningFistsModifier extends TcdexBaseModifier {
         }
     }
 
-    /** 燃烧衰减：每 DECAY_INTERVAL tick 层数 -1（服务端），并写回物品 NBT */
+    /**
+     * 燃烧衰减：每 DECAY_INTERVAL tick 层数 -1（服务端）。
+     *
+     * <p><b>只在层数真正变化时写回物品</b>：旧实现每 tick 都调用
+     * {@code toolStack.updateStack(stack)}（完整 NBT 拷贝 + 标记物品脏 → 客户端重新同步），
+     * 有层数时每 tick 一次、无层数时还会每 tick 写一次 DECAY_KEY。
+     * 现在计时器只在内存中递增，只有层数递减那一刻才落盘。</p>
+     */
     @Override
     protected void modifierOnInventoryTick(IToolStackView tool, ModifierEntry modifier, Level world, LivingEntity holder, int itemSlot, boolean isSelected, boolean isCorrectSlot, ItemStack stack) {
         if (world.isClientSide) {
@@ -104,19 +111,18 @@ public class BurningFistsModifier extends TcdexBaseModifier {
         }
         ModDataNBT data = tool.getPersistentData();
         int stacks = data.getInt(STACKS_KEY);
-        if (stacks > 0) {
-            int timer = data.getInt(DECAY_KEY) + 1;
-            if (timer >= DECAY_INTERVAL) {
-                data.putInt(DECAY_KEY, 0);
-                data.putInt(STACKS_KEY, stacks - 1);
-            } else {
-                data.putInt(DECAY_KEY, timer);
-            }
-            if (tool instanceof ToolStack toolStack) {
-                toolStack.updateStack(stack);
-            }
-        } else {
-            data.putInt(DECAY_KEY, 0);
+        if (stacks <= 0) {
+            return;
+        }
+        int timer = data.getInt(DECAY_KEY) + 1;
+        if (timer < DECAY_INTERVAL) {
+            data.putInt(DECAY_KEY, timer);
+            return; // 仅计时，不写回物品
+        }
+        data.putInt(DECAY_KEY, 0);
+        data.putInt(STACKS_KEY, stacks - 1);
+        if (tool instanceof ToolStack toolStack) {
+            toolStack.updateStack(stack); // 层数变化才同步
         }
     }
 
