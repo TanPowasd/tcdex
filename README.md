@@ -17,6 +17,7 @@ TCDEX 以原神式元素反应为战斗核心，以命运2 式光等、护盾、
 - [软依赖 / Add 包架构](#软依赖--add-包架构)
 - [开发者 API](#开发者-api)
 - [配置总览](#配置总览)
+- [架构约定](#架构约定)
 - [开发与构建](#开发与构建)
 - [常见问题](#常见问题)
 - [后续自创机制方向](#后续自创机制方向)
@@ -376,20 +377,35 @@ JSON 加载后会用 `nodes` 覆盖该元素当前精通树，适合附属 Mod /
 
 ### 调试指令
 
-TCDEX 提供以下调试指令：
+TCDEX 指令树按权限分层：**查询类所有人可用**，**改写世界/角色状态的需要 OP（权限等级 2）**。
+
+所有人可用：
 
 ```text
-/tcdex debug element on|off         元素伤害/护盾系统调试输出
-/tcdex debug reaction on|off        元素反应触发调试输出
-/tcdex getlight                     查询玩家与准星目标光等
+/tcdex getlight                     查询自身光等与准星目标光等
+/tcdex element                      查看准星目标护盾、元素附着与状态
+/tcdex chain show                   查看连携链（含档位、时机阶段、溢出、冷却）
+/tcdex affinity show                查看元素亲和与已激活共鸣
+/tcdex mastery show <element>       查看元素精通树与解锁进度
+/tcdex mastery unlock <element> <node>   消耗自身经验解锁精通节点
+```
+
+需要 OP：
+
+```text
 /tcdex setlight <value>             设置主手匠魂装备光等
 /tcdex setlooklight <value>         设置准星目标怪物光等
 /tcdex setelement <element>         设置主手元素充能武器元素
-/tcdex element                      查看准星目标护盾与元素状态
-/tcdex chain show|detonate|finisher|clear   连携链查看/引爆/终结/清空
+/tcdex debug light|element|reaction on|off   调试输出开关
+/tcdex chain detonate|finisher|clear         主动引爆/终结/清空
 /tcdex chain age <ticks>            快进链龄（调试时机倍率）
 /tcdex chain overflow <0-30>        设置群体溢出（30 = 满槽升格）
+/tcdex mastery addxp <element> <n>  增加元素精通经验
+/tcdex affinity primary|secondary   设置元素亲和
 ```
+
+> 权限分层是必要的：未受限的 `setlooklight` 可以把怪物光等设成 10000 使其近乎不可击杀，
+> `mastery addxp` 与 `chain overflow` 则是直接的数值作弊入口。
 
 开启 `reaction` 调试后，每次触发反应会在相关玩家聊天中显示类似：
 
@@ -1079,21 +1095,101 @@ public final class MyHooks {
 
 主要配置文件：`config/tcdex-common.toml`
 
+### 元素与反应
+
 | 配置项 | 说明 |
 |---|---|
 | `elementReactionsEnabled` | 元素反应总开关 |
 | `auraDecayPerTick` | 元素附着自然衰减速度 |
-| `shieldWeight*` | 各元素护盾生成权重 |
-| `elementWeight*` | 元素充能随机权重 |
-| `monsterElementalAttacks` | 怪物元素攻击开关 |
-| `monsterElementalAttackChance` | 怪物元素攻击命中概率 |
 | `monsterElementResistances` | 元素抗性/弱点表 |
+| `monsterElementalAttacks` / `monsterElementalAttackChance` | 怪物元素攻击开关与概率 |
+| `elementWeight*` | 元素充能随机权重（月/水/棱镜硬排除） |
+
+### 护盾
+
+| 配置项 | 说明 |
+|---|---|
+| `shieldWeight*` | 各元素护盾生成权重 |
+| `shieldBlacklist` | 绝对无护盾（也无元素攻击）的生物 |
 | `shieldElementEfficiencies` | 护盾破盾效率表 |
-| `prismShield*` | 棱镜盾参数 |
-| `playerShield*` | 玩家护盾参数 |
-| `playerShieldHud` / `monsterShieldHud` / `monsterAuraHud` / `elementEnergyHud` | HUD 开关 |
-| `worldBaseLight` / `netherLightOffset` / `endLightOffset` | 世界光等参数 |
-| `dimensionLightOffsets` / `biomeBaseLights` / `distanceGradient*` | 维度/群系/距离光等 |
+| `prismShield*` | 棱镜盾磨损效率/减免/回复参数 |
+| `playerShield*` | 玩家护盾上限比例、脱战延迟、回复速率、元素干扰系数 |
+
+### 光等场
+
+| 配置项 | 说明 |
+|---|---|
+| `monsterBaseLights` / `defaultMonsterLight` | 怪物光等表与默认值 |
+| `worldBaseLight` / `netherLightOffset` / `endLightOffset` / `dimensionLightOffsets` | 世界基线与维度偏移 |
+| `biomeBaseLights` / `biomeLightGradients` | 群系基础光等与梯度 |
+| `distanceGradientStep` / `distanceGradientCap` | 距离梯度 |
+| `daysPerTimeBonus` / `maxTimeBonus` / `timeSpreadStart` / `timeSpreadEnd` | 时间压力 |
+| `dealt*` / `taken*` | 光等差伤害修正曲线 |
+
+### 原命连携（风险回报模型）
+
+| 配置项 | 说明 |
+|---|---|
+| `chainContributionCap` | 单元素贡献上限（防止同元素刷伤害） |
+| `chainMomentumGrowthEnd` / `chainMomentumMaturityEnd` | 时机阶段分界（自动钳制在链寿命内） |
+| `chainMomentumGrowthMult` / `chainMomentumPeakMult` / `chainMomentumDecayMinMult` | 成长/峰值/衰退倍率 |
+| `chainTier2Mult` / `chainTier3Mult` | II/III 档伤害倍率 |
+| `chainUpgradedDamageMult` / `chainUpgradedRadiusBonus` / `chainUpgradedAreaScale` | 升格（溢出满槽）强化 |
+| `chainOutOfCombatClearTicks` | 脱战自动溃散时间 |
+| `chainGroupScanInterval` | 群体溢出扫描节流间隔 |
+
+### HUD
+
+| 配置项 | 说明 |
+|---|---|
+| `playerShieldHud` / `playerBuffHud` / `playerBuffHudImmersive` | 玩家护盾条与 Buff 列表 |
+| `monsterShieldHud` / `monsterAuraHud` / `monsterBreakHud` | 怪物护盾/附着/破绽显示 |
+| `elementEnergyHud` | 元素能量条 |
+| `chainTimelineHud` / `chainTitleHud` / `chainWorldTextHud` / `chainHudMinimal` / `chainHudYOffset` | 连携时间轴、弹字、世界文字与极简模式 |
+| `showLightHud` / `debugLightDamage` | 光等 HUD 与调试输出 |
+
+---
+
+## 架构约定
+
+以下约定是重构后的**硬性不变量**，由 `tools/regression_check.py` 静态断言。
+改动这些区域前请先读脚本里对应检查项的注释——每一条都对应一个已修复的真实缺陷。
+
+### 单一实现
+
+| 机制 | 唯一实现处 |
+|---|---|
+| 怪物元素护盾结算 | `shield.ShieldPipeline` |
+| 元素 → 短时增益映射 | `shield.ElementEmpowerment` |
+| 玩家攻击元素解析 | `weapon.PlayerAttackElement` |
+| 匠魂桥接与词条派发 | `api.TcdexTools` |
+| 反应伤害与范围效果 | `reaction.ReactionEffects` |
+| 命运2 关键词结算 | `element.ElementKeywordRegistry` |
+
+### 伤害分类
+
+| 工厂方法 | 语义 |
+|---|---|
+| `ModDamageSources.element` | 一手元素攻击，**会**触发元素反应、计入元素适应 |
+| `ModDamageSources.derivedElement` | 元素系统自身派生（反应/关键词/连携/残响），带元素身份但**不再**触发反应 |
+| `ModDamageSources.kinetic` | 无元素词条的动能攻击 |
+| `ModDamageSources.pure` | 真伤：无视护甲/无敌帧/效果/附魔 |
+| `ModDamageSources.scorch` | DoT 专用：无视无敌帧，不参与关键词与反应结算 |
+
+任何 AOE 伤害在结算后都必须 `target.invulnerableTime = 0`，否则一次 AOE 会
+让范围内所有敌人在一秒内免疫其他全部伤害（包括玩家普攻）。
+
+### 服务端权威
+
+- 客户端按键只发送请求包，全部条件（能量/冷却/链状态/目标合法性）在服务端校验；
+- S2C 包统一走 `PacketHandler.handleOnClient`（方向校验 + `DistExecutor`），
+  C2S 走 `handleOnServer`；
+- 集合长度用 varInt 并在解码侧受上限约束。
+
+### 世界级静态状态
+
+连携领域、元素残响、元素痕迹、各 UUID 缓存都是服务端全局静态表，
+必须在 `event.TcdexWorldStateEvents` 中登记清理时机（维度卸载 / 服务端停止 / 玩家登出）。
 
 ---
 
@@ -1106,13 +1202,27 @@ public final class MyHooks {
 ./gradlew compileJava
 ```
 
+需要 **JDK 17**（`build.gradle` 中 toolchain 已固定）。
+
+### 回归检查
+
+```bash
+python tools/regression_check.py            # 静态检查 + 编译
+python tools/regression_check.py --no-build # 只做静态检查
+```
+
+脚本按 10 组断言项目的架构不变量：死代码清理、单一实现、伤害语义、反应引擎、
+状态持久化、网络层、安全与权限、性能、配置与数据、反应覆盖度。
+每一项都对应一个已修复的真实缺陷，注释里写明「破坏它会发生什么」——
+提交前跑一次即可拦住绝大多数回退。
+
 ### 数据生成
 
 ```bash
 ./gradlew runData
 ```
 
-生成结果输出到 `src/generated/resources`。
+生成结果输出到 `src/generated/resources`（随构建打包，需一并提交）。
 
 ### 纹理生成器
 
@@ -1142,18 +1252,27 @@ java tools/texturegen/TextureGenerator.java --item prism_ingot A78BFA ingot
 **Q：元素反应数值能自己改吗？**  
 可以。通过 `TcdexReactionAPI.registerReaction` 注册或覆盖默认反应，并设置 `priority` / `damage` / `duration` / `radius` / `intensity` / `cooldown`。
 
+**Q：为什么我的反应/引爆伤害「打不出来」？**  
+先确认伤害源类型。`LivingEntity#hurt` 会给目标 20 tick 无敌帧，期间所有不带
+`bypasses_invulnerability` 的伤害被**静默丢弃**。TCDEX 内部所有 AOE 都在结算后
+重置无敌帧；自定义效果若忘了这一步，就会出现「AOE 之后一整秒打不动怪」。
+
+**Q：Curios 是硬依赖还是软依赖？**  
+当前是**硬依赖**（`mods.toml` 中 `mandatory = true`），因为 `ArtifactItem` 直接实现
+`ICurioItem` 且无条件注册。要改成软依赖必须同时拆分该类并让注册走 `ModList` 判定。
+
 ---
 
 ## 后续自创机制方向
 
-当前已有不少原创基础，例如失衡/破绽、元素残响、元素适应。后续可以优先开发：
+当前已有不少原创基础（失衡/破绽、元素残响、元素适应、连携风险回报模型）。
+候选方向与实现难度评估见对话记录；优先级较高的是：
 
 1. **原命星盘 / 元素回路**：玩家通过元素反应点亮星盘，激活专属共鸣。
 2. **元素崩解**：目标同时有 3 种以上元素附着时触发多元素混合爆发。
 3. **命定词缀**：怪物根据元素命定改变死亡/击杀策略。
 4. **元素方碑 / 世界试炼**：把元素反应扩展到探索和解谜。
-5. **处决/终结技**：基于失衡/破绽的系统化玩家动作。
-6. **圣遗物套装效果**：增强 Build 深度。
+5. **圣遗物套装效果**：增强 Build 深度。
 
 ---
 
