@@ -23,5 +23,18 @@ run
 # DataGen cache (generated resources themselves are committed)
 src/generated/resources/.cache
 
-# Local tooling / MCP config
-.dsh
+# ===== AI / 智能体相关（严禁入库） =====
+# 这些是本地开发者的智能体配置与工作产物，不属于 mod 源码。
+.dsh/
+.agents/
+.claude/
+.cursor/
+.codex/
+.aider*
+.continue/
+.github/copilot-instructions.md
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.cursorrules
+.windsurfrules
