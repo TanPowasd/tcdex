@@ -31,11 +31,14 @@ import org.tp.tcdex.network.MonsterAuraSyncPacket;
 import org.tp.tcdex.network.MonsterCombatSyncPacket;
 import org.tp.tcdex.network.MonsterShieldSyncPacket;
 import org.tp.tcdex.network.PacketHandler;
+import org.tp.tcdex.reaction.ReactionEffects;
 import org.tp.tcdex.shield.PrismShieldConfig;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -100,6 +103,23 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     @Unique
     private static final double TCDEX_IGNITE_RADIUS = 4.0;
 
+    // ===== 元素崩解（原创机制）：3 种以上元素附着共存 → 混合爆发 =====
+    /** 触发所需的最小附着元素种类数 */
+    @Unique
+    private static final int TCDEX_DISINTEGRATION_ELEMENT_COUNT = 3;
+    /** 触发所需的最小总附着量（防止残留 0.01 附着凑数触发） */
+    @Unique
+    private static final float TCDEX_DISINTEGRATION_MIN_AURA = 2.0f;
+    /** 每点附着量的伤害系数 */
+    @Unique
+    private static final float TCDEX_DISINTEGRATION_DAMAGE_PER_AURA = 4.0f;
+    /** 混合爆发半径（格） */
+    @Unique
+    private static final float TCDEX_DISINTEGRATION_RADIUS = 3.0f;
+    /** 冷却（tick，2 秒；防止持续攻击下每 tick 机关枪触发） */
+    @Unique
+    private static final long TCDEX_DISINTEGRATION_COOLDOWN = 40L;
+
     @Unique
     private final Map<Element, ElementStatus> tcdex$elementStates = new HashMap<>();
 
@@ -130,6 +150,10 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     /** 元素适应：元素 → 适应值（0~0.5） */
     @Unique
     private final Map<Element, Float> tcdex$elementAdaptations = new HashMap<>();
+
+    /** 元素崩解：上次触发混合爆发的世界时间（gameTime；时间戳必须为 long，int 约 24.8 天后溢出） */
+    @Unique
+    private long tcdex$lastDisintegrationTime;
 
     /**
      * 破绽类型化：进入破绽时固化的来源元素（决定破绽性质——燃尽/脆裂/防御崩坏等；
@@ -665,6 +689,87 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
             if (Elements.STRAND.equals(type) && status.stacks >= ElementStatus.MAX_STACKS) {
                 tcdex$applySuspend(self, level, type);
             }
+        }
+
+        // 元素崩解：循环结束后统计附着（迭代中修改集合必崩 CME），满 3 种附着触发混合爆发
+        tcdex$tryElementalDisintegration(self, level);
+    }
+
+    /**
+     * 元素崩解（原创机制，README 候选方向）：目标身上同时存在 ≥3 种元素附着时，
+     * 附着层过载，一次性消耗全部附着并造成混合爆发伤害。
+     *
+     * <p><b>派生伤害源</b>：伤害经 {@link ReactionEffects#damageAround} 结算——
+     * 内部使用 {@code ModDamageSources.derivedElement}（带元素身份但<b>不会</b>再次触发
+     * 元素反应），否则爆发本身会立刻引发新的反应，形成无法预期的连锁消耗。</p>
+     *
+     * <p><b>只清附着</b>：关键词层数（Volatile/Jolt/Sever 等）保留——崩解是
+     * 「附着层过载」而非元素状态耗竭；逐元素广播清除包保证客户端 HUD 不残留旧值。</p>
+     *
+     * <p><b>仅怪物</b>：玩家被围攻/环境附着凑满 3 种时不干扰自身的反应玩法。</p>
+     */
+    @Unique
+    private void tcdex$tryElementalDisintegration(LivingEntity self, Level level) {
+        if (self instanceof Player || level.isClientSide) {
+            return;
+        }
+        long now = level.getGameTime();
+        if (now - tcdex$lastDisintegrationTime < TCDEX_DISINTEGRATION_COOLDOWN) {
+            return;
+        }
+
+        // 统计附着元素：种类数、总附着量、附着量最高的元素（混合爆发的伤害主色）
+        Element dominant = null;
+        float maxAura = 0.0f;
+        float totalAura = 0.0f;
+        int auraCount = 0;
+        for (Map.Entry<Element, ElementStatus> entry : tcdex$elementStates.entrySet()) {
+            ElementStatus status = entry.getValue();
+            if (status.aura <= 0) {
+                continue;
+            }
+            auraCount++;
+            totalAura += status.aura;
+            if (status.aura > maxAura) {
+                maxAura = status.aura;
+                dominant = entry.getKey();
+            }
+        }
+        if (auraCount < TCDEX_DISINTEGRATION_ELEMENT_COUNT
+                || totalAura < TCDEX_DISINTEGRATION_MIN_AURA) {
+            return;
+        }
+
+        // 消耗全部附着并广播清除（客户端 HUD 需收到 0 值包才会移除旧显示）
+        List<Element> consumed = new ArrayList<>(auraCount);
+        for (Map.Entry<Element, ElementStatus> entry : tcdex$elementStates.entrySet()) {
+            if (entry.getValue().aura > 0) {
+                entry.getValue().aura = 0.0f;
+                consumed.add(entry.getKey());
+                tcdex$broadcastAuraClear(entry.getKey());
+            }
+        }
+        tcdex$lastDisintegrationTime = now;
+
+        // 混合爆发：Σ(附着量 × 系数) 的派生元素伤害，以附着量最高的元素为伤害身份
+        // （dominant 恒非 null：触发条件已保证 auraCount ≥ 3）
+        float damage = totalAura * TCDEX_DISINTEGRATION_DAMAGE_PER_AURA;
+        ReactionEffects.damageAround(self, self, dominant, damage, TCDEX_DISINTEGRATION_RADIUS);
+
+        // 演出：爆炸音效 + 每种被消耗元素的粒子喷发（服务端）
+        if (level instanceof ServerLevel serverLevel) {
+            serverLevel.playSound(null, self.getX(), self.getY(), self.getZ(),
+                    SoundEvents.GENERIC_EXPLODE, SoundSource.HOSTILE, 0.9F, 1.2F);
+            for (Element element : consumed) {
+                serverLevel.sendParticles(element.getParticle(),
+                        self.getX(), self.getY() + 0.8, self.getZ(),
+                        14, 0.5, 0.5, 0.5, 0.1);
+            }
+        }
+        if (TcdexDebug.isElementalEnabled()) {
+            LOGGER.info("[元素调试] {} 元素崩解: {} 种附着, 总附着 {}, 伤害 {}",
+                    self.getDisplayName().getString(), auraCount,
+                    Math.round(totalAura), Math.round(damage));
         }
     }
 

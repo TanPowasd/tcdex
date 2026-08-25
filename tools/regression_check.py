@@ -158,6 +158,13 @@ def check_damage_semantics() -> None:
           "isDerivedDamage" in code("shield/PlayerShieldEvents.java")
           and "isTcdexDamage" not in code("shield/PlayerShieldEvents.java"))
 
+    # 元素崩解：混合爆发必须经 ReactionEffects.damageAround（内部使用派生伤害源）。
+    # 破坏它会发生什么：崩解伤害带一手元素身份 → 再次触发元素反应 → 连锁消耗全部附着
+    mixin = read("mixin/LivingEntityElementalMixin.java")
+    check("元素崩解使用派生伤害源",
+          "tcdex$tryElementalDisintegration" in mixin
+          and "ReactionEffects.damageAround" in mixin)
+
     # pure 伤害的 tag：文档承诺真伤，缺 tag 会被护甲与保护附魔削减
     tags = GENERATED / "data/minecraft/tags/damage_type"
     for tag in ("bypasses_armor", "bypasses_invulnerability", "bypasses_effects", "bypasses_enchantments"):
