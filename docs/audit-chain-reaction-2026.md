@@ -188,6 +188,22 @@
   （III 档裂隙能吃到）——表现层数值增强问题，非逻辑错误。
 - 编译 + 回归全绿。
 
+## 🔍 第 11 遍逻辑检查（2026-08，第十二轮，diff 逐块审查）
+
+### 发现并修复 1 个回归 bug
+- **III 档崩解范围缩水**：第 1 遍修复「III 档透传 radius」时，把崩解 AABB 从固定
+  `CATACLYSM_RADIUS`（8 格）改成了玩家 radius（引爆半径 4 + 加成）——无加成时
+  6 元素崩解范围从 8 格缩水到 4 格。修复：`effectiveRadius = max(CATACLYSM_RADIUS, radius)`，
+  基础 8 格只增不减。JS 单测验证：无加成 4→8 ✅、满加成 8 ✅、终结 9 ✅、词条 14 ✅。
+- 同时 `ElementalEchoManager.clearNear` 与裂隙半径改用 effectiveRadius（一致）。
+
+### 确认正确（diff 审查）
+- `ElementReactionRegistry`：多候选/find/findAll/reverseFor 契约一致。
+- `ElementReactionEngine`：consumeTrigger 尽力消耗、催化剂不标记冷却、NaN 守卫、
+  isDamageScaled 仅伤害型、translatable 组件。
+- `ChainManager`：节流/脱战边界/终结词条/焦点距离/派生伤害全部正确。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度

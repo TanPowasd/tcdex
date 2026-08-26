@@ -513,7 +513,11 @@ public final class ChainManager {
     private static void applyCataclysm(Level level, Vec3 center, List<Element> elements,
                                        float totalDamage, float radius, float areaDurationScale,
                                        @Nullable Player player) {
-        AABB box = new AABB(center, center).inflate(radius);
+        // 崩解基础范围 CATACLYSM_RADIUS（8 格），玩家 radius 修正（词条/溢出/升格）只增不减——
+        // 旧实现（第 1 遍修复）直接用玩家 radius（引爆半径 4 格 + 加成）导致 6 元素崩解
+        // 范围缩水到 4-6 格（第 11 遍 diff 审查发现）。
+        float effectiveRadius = Math.max(CATACLYSM_RADIUS, radius);
+        AABB box = new AABB(center, center).inflate(effectiveRadius);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e.isAlive() && !(e instanceof Player))) {
             // 崩解在总伤害之上再按元素数量加成（III 档的「全元素齐发」语义）；
@@ -529,11 +533,11 @@ public final class ChainManager {
                 IElementalEntity.of(target).addElementState(element, DIFFUSION_STACKS, DIFFUSION_DURATION);
             }
         }
-        ElementalEchoManager.clearNear(level, BlockPos.containing(center), radius);
+        ElementalEchoManager.clearNear(level, BlockPos.containing(center), effectiveRadius);
         // 裂隙半径与升格缩放保持一致：升格时 radius 已含 UPGRADED_RADIUS_BONUS，
         // 半径比例按「升格半径 / 基础半径」折算给裂隙。
         float baseRadius = CATACLYSM_RADIUS;
-        float riftScale = radius / Math.max(1.0f, baseRadius);
+        float riftScale = effectiveRadius / Math.max(1.0f, baseRadius);
         ChainAreaManager.spawnRift(level, center, elements, areaDurationScale,
                 Math.max(0.5f, Math.min(2.0f, riftScale)));
     }
