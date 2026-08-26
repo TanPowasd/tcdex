@@ -309,6 +309,16 @@
 - ElementalEchoManager.tick / TcdexWorldStateEvents 事件均为服务端路径，守卫完整。
 - 编译 + 回归全绿。
 
+## 🔍 第 22 遍逻辑检查（2026-08，第二十三轮，性能/资源）
+
+**未发现新 bug。** 确认：
+- `findFor`（二元/多元素组合）只在引爆/终结时调用一次，排序开销可忽略。
+- `CHAIN_CHANGE_THROTTLE`：每玩家每 tick 一次 get/put，登出清理——无界但玩家数有限。
+- `collectCandidates` 的 findAll 每次攻击分配小 List——多候选功能需要，可接受。
+- `addGroupContribution` 的 getAura 二次查询是微优化点（可改 entrySet 遍历），
+  受 10 tick 节流限制，不影响正确性——不做过度改动。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
