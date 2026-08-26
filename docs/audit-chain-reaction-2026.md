@@ -216,6 +216,24 @@
   Curse 排除 source、GenericChainReactionExecutor 拷贝+派生——全部正确。
 - 编译 + 回归全绿。
 
+## 🔍 第 13 遍逻辑检查（2026-08，第十四轮，并发/线程安全）
+
+**未发现新 bug。** 确认：
+- `CHAIN_CHANGE_THROTTLE`（HashMap）：访问点全部在游戏线程（onElementAction 游戏事件、
+  clear 在登出/停止事件）——单线程安全。附属 mod 从非游戏线程调 API 是使用约定问题（记录不修）。
+- `FALLBACK` 字段非 volatile：引用赋值原子，运行时 setFallback 可见性无保证——实际注册
+  都在初始化阶段无并发，记录不修（既有字段）。
+- 配置线程：ChainManager 的 volatile 配置字段（OUT_OF_COMBAT_CLEAR_TICKS 等）是既有，
+  本次改动未新增配置读写。
+
+## 🔍 第 14 遍逻辑检查（2026-08，第十五轮，删除文档连带影响）
+
+**未发现新 bug。** 确认：
+- 删除 project-map.md / regression-test-checklist.md 后，全库 grep 无引用残留，
+  audit-chain-reaction-2026.md 内无断链。
+- 构建不受文档删除影响（回归全绿，compileJava 通过）。
+- 工作区仅剩用户调试文件 ElementalDamageEvents.java（未触碰）。
+
 ---
 
 ## 🔴 高严重度
