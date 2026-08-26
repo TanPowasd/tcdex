@@ -109,6 +109,18 @@
 - TinkersBridge.onChainDetonate 的 center 参数 @Nullable，词条默认实现判空处理。
 - 编译 + 回归全绿。
 
+## 🔍 第 4 遍逻辑检查（2026-08，第六轮）
+
+**未发现新 bug（连续第 2 遍无 bug，目标达成）。** 抽查确认：
+- `ReactionModifierIds.forReaction`：多催化剂全拼，与 ReactionScalar.apply 保留的催化剂列表
+  一致（禁用词条 id 匹配正确）。
+- `ChainAreaManager.tick`：维度隔离 + 原地递减 + 过期清理正确。
+- `TcdexReactionAPI.triggerReaction`：find 催化剂优先，手动触发指定反应语义合理。
+- 最终编译 BUILD SUCCESSFUL + 回归全绿。
+
+**循环结束**：第 1 遍发现 1 bug（MultiComboEffect 排序）、第 2 遍发现 1 bug（consumeTrigger 回归）、
+第 3/4 遍无 bug。全部修复已提交，编译回归验证通过。
+
 ---
 
 ## 🔴 高严重度
