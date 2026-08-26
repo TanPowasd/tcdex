@@ -397,6 +397,17 @@
 - 其余「不修」边缘（FALLBACK 可见性、领域 magic 归属等）代码未意外改动。
 - 编译 + 回归全绿。
 
+## 🔍 第 30 遍逻辑检查（2026-08，第三十一轮，修复自我复查）
+
+**未发现新 bug。** 复查第 29 遍修复的 unregisterReaction 新逻辑边界：
+- `reverseFor(removed)` 生成反向（oneWay=true, type=removed.type）——`unregister(反向方向,
+  反向type)` 只卸载匹配 type 的模块，不会误删同方向其他 type 的三元模块 ✅。
+- 反向方向无候选（unregister 已连带删自动反向）→ find null → 跳过，无残留 ✅。
+- 反向方向有三元 → find 非 null → 卸载残留的二元反向模块（正确清理）✅。
+- reverseFor 的 shouldRegisterReverse 条件（无催化剂/非 oneWay/两侧不同）对二元 removed
+  恒成立 ✅。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
