@@ -279,6 +279,17 @@
   （HIGHEST 反应触发 → NORMAL 计能 → LOWEST 清状态）。
 - 编译 + 回归全绿。
 
+## 🔍 第 19 遍逻辑检查（2026-08，第二十轮，网络协议）
+
+**未发现新 bug。** 确认：
+- `ChainStateSyncPacket`：encode/decode 9 字段对称，momentum/tier/overflowCharged 与
+  ChainManager.tick 发送数据一致，MomentumPhase ordinal 未变。
+- 所有网络包：长度受限（readBoundedSize）、方向校验（handleOnClient/Server）、
+  元素 id 解析 O(1)——全部正确。
+- 协议版本 6 无需变更：本次改动（NBT 字段、数据字段）不改变任何网络包结构；
+  PlayerChainCapability 新增 NBT 键是存档格式（向后兼容），非网络协议。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
