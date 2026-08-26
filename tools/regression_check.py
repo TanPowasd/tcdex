@@ -215,6 +215,12 @@ def check_reaction_engine() -> None:
     chain = read("chain/ChainManager.java")
     check("CHAIN_CHANGE 触发有节流",
           "CHAIN_CHANGE_THROTTLE" in chain and "last != now" in chain)
+    # unregisterReaction 反向清理必须用 reverseFor 构造反向本身，不能用 find()——
+    # find 返回催化剂优先的三元，用其 type 卸载会误删三元模块（第 29 遍修复）
+    api = read("api/TcdexReactionAPI.java")
+    check("unregisterReaction 反向清理不误删三元模块",
+          "ElementReactionRegistry.reverseFor(removed)" in api
+          and "ElementReactionRegistry.find(reverse.getAuraElement(), reverse.getTriggerElement()) != null" in api)
 
 
 def check_state_persistence() -> None:
