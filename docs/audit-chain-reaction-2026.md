@@ -331,6 +331,16 @@
   既有行为，钳制保护 NaN，配置注释未明示但无逻辑错误，不修。
 - 编译 + 回归全绿。
 
+## 🔍 第 24 遍逻辑检查（2026-08，第二十五轮，API 契约注释）
+
+**修正 1 处 javadoc 与实现不一致**：
+- `ElementReactionRegistry.unregister` 的 javadoc 写「按类型+催化剂+优先级+数值全等匹配」，
+  但实现是 `removeBestDirection`（find 语义：催化剂优先/优先级最高）——改为描述实际语义
+  （移除最优候选，与 find 一致）。
+- `find`/`findAll`/`reverseFor` javadoc 与实现一致。
+- README 伤害分类表（derivedElement = 反应/关键词/连携/残响派生）与 14 处派生伤害改动一致。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度

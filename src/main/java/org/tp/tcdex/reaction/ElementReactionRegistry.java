@@ -138,9 +138,9 @@ public final class ElementReactionRegistry {
     /**
      * 取消注册一条反应。
      *
-     * <p>同键多条候选时只移除与该反应<b>完全一致</b>的那条（按类型+催化剂+优先级+数值
-     * 全等匹配）；二元反应连同自动注册的反向一起移除；三元/单向反应只移除指定方向。
-     * 返回被移除的反应定义，供调用方同步清理模块。</p>
+     * <p>同键多条候选时移除<b>最优候选</b>（与 {@link #find} 同语义：催化剂齐备的
+     * 三元优先，否则优先级最高者）；二元反应连同自动注册的反向一起移除；
+     * 三元/单向反应只移除指定方向。返回被移除的反应定义，供调用方同步清理模块。</p>
      */
     @javax.annotation.Nullable
     public static ElementReaction unregister(Element aura, Element trigger) {
