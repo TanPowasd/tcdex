@@ -151,6 +151,17 @@
   ReactionEffects.damage（派生+无敌帧）。
 - 编译 + 回归全绿。
 
+## 🔍 第 7 遍逻辑检查（2026-08，第九轮，构建产物 + 边界值）
+
+**未发现新 bug。** 确认：
+- `gradlew build -x test` 完整打包 BUILD SUCCESSFUL；jar 内 mixin 类/mixins.json/
+  refmap.json/mods.toml 全部正确打包。
+- 边界值：catalystCost/triggerCost 恒 ≥0.1（auraCost 被 NaN 守卫 + apply 钳制 0.01）；
+  cooldown 乘数下限 0.2，round 后 0 → 无冷却钳制合理；riftScale 被 [0.5, 2.0] 截断。
+- duration NaN 未在 NaN 守卫覆盖（第三方词条返回 NaN duration 时反应效果缺失但
+  不崩服不污染）——边缘场景，记录不修。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
