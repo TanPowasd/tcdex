@@ -426,6 +426,18 @@
 - 用户调试文件 ElementalDamageEvents.java 仍未在任何提交中。
 - 编译 + 回归全绿。
 
+## 🔍 第 33 遍逻辑检查（2026-08，第三十四轮，Mixin 兼容性）
+
+**未发现新 bug。** 确认：
+- `LivingEntityElementalMixin.getReactionTime` null 分支返回 0L，与 ElementStatus 的
+  NEVER_REACTED（MIN_VALUE）哨兵行为等价（now - 0 / now - MIN_VALUE 都为正 → 可触发），
+  无逻辑错误，记录不修（避免无谓改动）。
+- Mixin 的 markReaction 双向写入与引擎「催化剂不标记冷却」修复无冲突
+  （引擎已只对主反应对调用）。
+- Mixin 崩解 tcdex\$tryElementalDisintegration 用 ReactionEffects.damageAround
+  （派生伤害）与派生体系一致。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
