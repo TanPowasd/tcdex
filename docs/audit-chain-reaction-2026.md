@@ -258,6 +258,16 @@
   removeModifier 语义正确）——无同类遗漏。
 - 编译 + 回归全绿。
 
+## 🔍 第 17 遍逻辑检查（2026-08，第十八轮，数值语义/边界）
+
+**未发现新 bug。** 确认：
+- 曾尝试给 NaN 守卫补 duration——分析发现 duration 是 int（NaN 已在 Math.round 时变 0），
+  守卫多余，已回滚（避免无效代码）。
+- JS 单测 18 项边界验证全部通过：NaN/Infinity 兜底（applyDetonation/Cataclysm）、
+  riftScale 钳制 [0.5,2.0]、CONTROL slowAmp 保底 6、catalystCost/triggerCost 下限 0.1、
+  cooldown 乘数下限 0.2。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
