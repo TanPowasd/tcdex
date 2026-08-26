@@ -61,7 +61,7 @@ public class DiffusionReactionModule implements ElementReactionModule {
     private static boolean isVoidMistflow(ElementReaction reaction) {
         Element aura = reaction.getAuraElement();
         Element trigger = reaction.getTriggerElement();
-        return (org.tp.tcdex.element.Elements.VOID.equals(aura) && org.tp.tcdex.element.Elements.MISTFLOW.equals(trigger))
-                || (org.tp.tcdex.element.Elements.MISTFLOW.equals(aura) && org.tp.tcdex.element.Elements.VOID.equals(trigger));
+        return (Elements.VOID.equals(aura) && Elements.MISTFLOW.equals(trigger))
+                || (Elements.MISTFLOW.equals(aura) && Elements.VOID.equals(trigger));
     }
 }

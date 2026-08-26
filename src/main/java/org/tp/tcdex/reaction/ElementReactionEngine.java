@@ -249,18 +249,15 @@ public final class ElementReactionEngine {
             }
         }
 
-        // ⑥b 触发元素消耗（consumeTrigger）同样先校验：目标身上若没有 trigger 附着
-        // （或不足），旧实现静默只扣现有量甚至扣 0，反应照样按「双向对消已完成」
-        // 结算（审计 #23）。先校验、失败即不触发，保证「消耗触发元素」是真实约束。
+        // ⑥b 触发元素消耗（consumeTrigger）：语义是「消耗」而非「要求」——
+        // 目标身上有 trigger 附着则消耗（双向对消），没有则跳过（不阻断）。
+        // 注意：不能把「目标必须有 trigger 附着」当硬性前置条件——雷月汲取
+        // （ARC+MOON, trigger=MOON）的 trigger 是攻击元素，目标身上通常没有
+        // MOON 附着（附着在命中后才施加），硬校验会让该反应永远无法触发。
+        // （第 2 遍逻辑检查发现并修正）
         float triggerCost = effective.isConsumeTrigger()
                 ? Math.max(0.1f, effective.getAuraCost() * 0.5f)
                 : 0.0f;
-        if (triggerCost > 0) {
-            ElementStatus triggerStatus = data.getAllElementStates().get(trigger);
-            if (triggerStatus == null || triggerStatus.aura < triggerCost) {
-                return false;
-            }
-        }
 
         // ⑦ 主附着消耗
         if (auraStatus.aura < effective.getAuraCost()) {
