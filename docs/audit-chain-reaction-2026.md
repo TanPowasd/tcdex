@@ -204,6 +204,18 @@
 - `ChainManager`：节流/脱战边界/终结词条/焦点距离/派生伤害全部正确。
 - 编译 + 回归全绿。
 
+## 🔍 第 12 遍逻辑检查（2026-08，第十三轮，diff 续审 + 崩解修复复查）
+
+**未发现新 bug。** 确认：
+- 崩解修复复查：effectiveRadius = max(8, radius)，III 档裂隙 8×1.0=8 > II 档风暴 6×1.2=7.2，
+  档位递增合理。
+- BreakFinisherRegistry/ElementBurstRegistry/TranscendenceEvents/ElementalEchoManager diff：
+  派生伤害 + 无敌帧 + 守卫全部正确。
+- Tcdex 加载顺序、ChainAreaManager 无敌帧、ChainJsonLoader id/selfBuff、
+  MultiComboEffect 排序、PlayerChainCapability NBT、Control/Diffusion/Shield 模块、
+  Curse 排除 source、GenericChainReactionExecutor 拷贝+派生——全部正确。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
