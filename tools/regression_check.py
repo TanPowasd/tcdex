@@ -149,6 +149,10 @@ def check_damage_semantics() -> None:
           "isDerivedDamage" in read("event/ElementalStateEvents.java"))
     check("元素适应跳过派生伤害",
           "isDerivedDamage" in read("difficulty/ElementalAdaptationEvents.java"))
+    # 超越击杀计能：派生伤害（连携/残响/反应）击杀不得充能，否则一次 AOE 击杀
+    # 多只怪让双槽瞬间充满（第 5 遍逻辑检查修复的作弊向量）
+    check("超越击杀跳过派生伤害",
+          "isDerivedDamage" in read("transcendence/TranscendenceEvents.java"))
 
     # 无敌帧：AOE 结算后必须释放，否则一次 AOE 让整片敌人免疫一秒内的所有其他伤害
     effects = read("reaction/ReactionEffects.java")
@@ -395,10 +399,15 @@ def check_reaction_coverage() -> None:
     missing = expected - pairs
     check("45 个无序元素组合全覆盖", not missing,
           ", ".join("+".join(sorted(p)) for p in sorted(missing, key=lambda s: sorted(s))))
-    # 月系反向：三元反应需要催化剂，缺二元回落时「先挂月再打电/虚空」找不到任何反应
-    check("月系二元回落存在",
+    # 月系反向：三元反应需要催化剂，缺二元回落时「先挂月再打电/虚空」找不到任何反应。
+    # 同时必须验证三元（含催化剂）与回落<b>共存</b>——旧 bug 是二元回落把三元整条
+    # 覆盖删除（同一 (aura, trigger) 键 put 覆盖），月结晶/月感电永远无法触发。
+    # 修复后注册表支持同键多候选，两者应同时存在。
+    check("月系三元与二元回落共存",
           "Elements.MOON, Elements.ARC, ReactionType.DAMAGE" in registry
-          and "Elements.MOON, Elements.VOID, ReactionType.DAMAGE" in registry)
+          and "Elements.MOON, Elements.VOID, ReactionType.DAMAGE" in registry
+          and "catalyst(Elements.TIDE)" in registry
+          and "catalyst(Elements.SINKSTAR)" in registry)
 
 
 # ===== 编译 =====

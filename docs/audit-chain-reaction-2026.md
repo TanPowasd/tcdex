@@ -290,6 +290,16 @@
   PlayerChainCapability 新增 NBT 键是存档格式（向后兼容），非网络协议。
 - 编译 + 回归全绿。
 
+## 🔍 第 20 遍逻辑检查（2026-08，第二十一轮，回归脚本断言审查）
+
+**发现并增强 2 个弱断言**（tools/regression_check.py）：
+- 「月系二元回落存在」→「月系三元与二元回落共存」：旧断言只匹配文本中两处
+  `MOON, ARC/VOID, DAMAGE`，无法区分三元被覆盖还是共存；新断言追加
+  `catalyst(Elements.TIDE)`/`catalyst(Elements.SINKSTAR)`，真正保护修复后的共存状态。
+- 新增「超越击杀跳过派生伤害」：保护第 5 遍修的 TranscendenceEvents.onPlayerKill 守卫
+  （此前脚本未覆盖，删掉守卫不会报警）。
+- 编译 + 回归全绿（新断言全部 PASS）。
+
 ---
 
 ## 🔴 高严重度
