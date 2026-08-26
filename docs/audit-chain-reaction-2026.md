@@ -341,6 +341,16 @@
 - README 伤害分类表（derivedElement = 反应/关键词/连携/残响派生）与 14 处派生伤害改动一致。
 - 编译 + 回归全绿。
 
+## 🔍 第 25 遍逻辑检查（2026-08，第二十六轮，跨文件引用完整性）
+
+**未发现新 bug。** 确认：
+- 新增 API 全部有调用方：reverseFor（TcdexReactionAPI）、findAll（引擎+注册表内部）、
+  clearChainChangeThrottle 两个重载（TcdexWorldStateEvents）、NEVER_REACTED（ElementStatus+接口）。
+- 删除的 elementGlyph 无残留引用；ReactionModuleRegistry.find 旧双参签名无调用
+  （全部改用带 type 新签名）——无孤儿方法、无残留引用。
+- NEVER_REACTED 冷却判定：now - Long.MIN_VALUE 恒为正（可触发），语义正确。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
