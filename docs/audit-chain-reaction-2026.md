@@ -268,6 +268,17 @@
   cooldown 乘数下限 0.2。
 - 编译 + 回归全绿。
 
+## 🔍 第 18 遍逻辑检查（2026-08，第十九轮，集成/事件流 + 残留清理）
+
+**发现并清理 1 个残留**：第 17 遍回滚 duration 守卫时留下注释残留
+（"duration 是 int…无需守卫"），已清理，ElementReactionEngine 恢复与 HEAD 一致。
+
+**确认正确**：
+- TcdexWorldStateEvents（FORGE 总线 5 订阅者）、ElementReactionEvents（HIGHEST）、
+  TranscendenceEvents（NORMAL）——事件注册完整、优先级顺序合理
+  （HIGHEST 反应触发 → NORMAL 计能 → LOWEST 清状态）。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
