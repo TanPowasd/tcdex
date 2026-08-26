@@ -55,11 +55,16 @@ public final class TcdexReactionAPI {
             return;
         }
         ReactionModuleRegistry.unregister(aura, trigger, removed.getType());
-        // 二元反应注册时会自动注册反向，这里同步清理反向模块
+        // 二元反应注册时会自动注册反向，这里同步清理反向模块。
+        // 注意：不能再用 find(reverse 方向) 查反向——反向方向若同时存在三元反应，
+        // find 会返回催化剂优先的三元，用它的 type 卸载会误删三元模块（第 29 遍
+        // 逻辑检查发现）。正确做法：用 reverseFor 构造反向本身，只卸载匹配它的
+        // oneWay 反向模块。
         if (removed.getCatalystElement() == null && !removed.getAuraElement().equals(removed.getTriggerElement())) {
-            ElementReaction reverse = ElementReactionRegistry.find(removed.getTriggerElement(), removed.getAuraElement());
-            if (reverse != null) {
-                ReactionModuleRegistry.unregister(removed.getTriggerElement(), removed.getAuraElement(), reverse.getType());
+            ElementReaction reverse = ElementReactionRegistry.reverseFor(removed);
+            if (reverse != null
+                    && ElementReactionRegistry.find(reverse.getAuraElement(), reverse.getTriggerElement()) != null) {
+                ReactionModuleRegistry.unregister(reverse.getAuraElement(), reverse.getTriggerElement(), reverse.getType());
             }
         }
     }
