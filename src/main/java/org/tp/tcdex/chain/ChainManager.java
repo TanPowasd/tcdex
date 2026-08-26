@@ -52,6 +52,26 @@ public final class ChainManager {
     /** 连携链持续时间（tick），15 秒 */
     public static final int CHAIN_LIFETIME_TICKS = 300;
 
+    /**
+     * CHAIN_CHANGE 触发节流（tick）：同一世界 tick 内只触发一次通用链反应。
+     * <p>防御「triggerReactions: true」配置下的回路风暴——攻击 → CHAIN_CHANGE →
+     * 反应 → REACTION 上报 → 再 CHAIN_CHANGE，无深度计数时可能反复横跳。
+     * 按 (玩家, tick) 去重，正常多元素快速攻击（不同 tick）不受影响。</p>
+     */
+    private static final java.util.Map<java.util.UUID, Long> CHAIN_CHANGE_THROTTLE = new java.util.HashMap<>();
+
+    /** 清理 CHAIN_CHANGE 节流表（玩家登出/服务端停止时调用，防止 UUID 累积泄漏） */
+    public static void clearChainChangeThrottle() {
+        CHAIN_CHANGE_THROTTLE.clear();
+    }
+
+    /** 清理单个玩家的 CHAIN_CHANGE 节流记录（玩家登出时调用） */
+    public static void clearChainChangeThrottle(java.util.UUID playerUuid) {
+        if (playerUuid != null) {
+            CHAIN_CHANGE_THROTTLE.remove(playerUuid);
+        }
+    }
+
     /** 群体连携扫描半径 */
     public static final float GROUP_SCAN_RADIUS = 8.0f;
 
@@ -225,9 +245,15 @@ public final class ChainManager {
 
         // 链变化时触发通用元素链反应（防御：通用链反应是附属可选扩展，单个反应异常
         // 不应中断连携积累/攻击结算——异常一旦冒泡会让 LivingHurtEvent 处理失败、伤害被吞）
+        // 同 tick 节流：triggerReactions: true 配置下，反应触发→REACTION 上报→再 CHAIN_CHANGE
+        // 会形成无深度计数的回路，按 (玩家, tick) 去重防止风暴（第 5 遍逻辑检查发现）。
         try {
-            GenericChainReactionExecutor.trigger(player, distinctElements(data.getMainChain()),
-                    ChainTriggerTime.CHAIN_CHANGE, target);
+            Long last = CHAIN_CHANGE_THROTTLE.get(player.getUUID());
+            if (last == null || last != now) {
+                CHAIN_CHANGE_THROTTLE.put(player.getUUID(), now);
+                GenericChainReactionExecutor.trigger(player, distinctElements(data.getMainChain()),
+                        ChainTriggerTime.CHAIN_CHANGE, target);
+            }
         } catch (RuntimeException e) {
             LOGGER.error("[连携] 链变化触发通用元素链反应异常", e);
         }

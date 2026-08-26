@@ -12,6 +12,7 @@ import net.minecraftforge.fml.common.Mod;
 import org.tp.tcdex.Tcdex;
 import org.tp.tcdex.artifact.ArtifactManager;
 import org.tp.tcdex.chain.ChainAreaManager;
+import org.tp.tcdex.chain.ChainManager;
 import org.tp.tcdex.chain.IPlayerChainData;
 import org.tp.tcdex.chain.PlayerChainCapability;
 import org.tp.tcdex.echo.ElementalEchoManager;
@@ -61,6 +62,7 @@ public final class TcdexWorldStateEvents {
         ElementTraceManager.clearAll();
         PlayerShieldManager.clearCaches();
         ArtifactManager.clearCaches();
+        ChainManager.clearChainChangeThrottle();
     }
     /**
      * 玩家死亡后重建实体（含结束战利品维度传送）：拷贝 capability 数据，
@@ -100,5 +102,6 @@ public final class TcdexWorldStateEvents {
         java.util.UUID id = event.getEntity().getUUID();
         PlayerShieldManager.clearCache(id);
         ArtifactManager.clearCache(id);
+        ChainManager.clearChainChangeThrottle(id);
     }
 }

@@ -121,6 +121,24 @@
 **循环结束**：第 1 遍发现 1 bug（MultiComboEffect 排序）、第 2 遍发现 1 bug（consumeTrigger 回归）、
 第 3/4 遍无 bug。全部修复已提交，编译回归验证通过。
 
+## 🔍 第 5 遍逻辑检查（2026-08，第七轮，数据流追踪）
+
+### 发现并修复 1 个潜在回路（防御性）
+- **CHAIN_CHANGE 触发无节流**：`GenericChainReactionExecutor` 的 `isTriggerReactions()` 分支
+  （JSON `triggerReactions: true` 显式配置）在 CHAIN_CHANGE 时机对范围内敌人用链上元素
+  `tryTriggerReaction`——若反应触发 → REACTION 上报 → `onElementAction` → 再 CHAIN_CHANGE，
+  形成无深度计数的回路（引擎的 remainingDepth 只保护引擎内部连锁，不保护此外层回路）。
+  缺省配置安全，但开启 triggerReactions 后可能反复横跳。
+  **修复**：`ChainManager.onElementAction` 加 (玩家, tick) 节流——同 tick 只触发一次
+  CHAIN_CHANGE；节流表在玩家登出/服务端停止时清理（`TcdexWorldStateEvents` 登记）。
+  JS 单测验证：同 tick 触发序列 true,false,false、不同 tick 正常、多玩家独立 ✅。
+
+### 确认的既有缺陷（非本轮引入，不修）
+- `ElementReactionEvents.onLivingHurt` 与 `ElementalDamageEvents.onLivingHurt` 同为 HIGHEST
+  优先级——玩家攻击转化（cancel+rehurt）与反应触发的先后顺序未定义，反应可能漏触发。
+  这是既有架构问题（两个 HIGHEST 处理器），且 ElementalDamageEvents 是用户调试中的文件，
+  不擅自改动优先级。
+
 ---
 
 ## 🔴 高严重度
