@@ -424,7 +424,8 @@ public class Config {
             .comment("Storm/Rift duration scale when Overcharged. Default: 1.5 (+50%).")
             .defineInRange("chainUpgradedAreaScale", 1.5, 0.5, 10.0);
     private static final ForgeConfigSpec.IntValue CHAIN_OUT_OF_COMBAT_TICKS = BUILDER
-            .comment("Ticks without any elemental action before the chain quietly dissolves out of combat. Default: 200 (10s).")
+            .comment("Ticks without any elemental action before the chain quietly dissolves out of combat. Default: 200 (10s).",
+                    "Set to 0 to disable out-of-combat dissolution entirely (chain persists until entries expire).")
             .defineInRange("chainOutOfCombatClearTicks", 200, 0, 12000);
     private static final ForgeConfigSpec.IntValue CHAIN_GROUP_SCAN_INTERVAL = BUILDER
             .comment("Ticks between group-overflow scans (performance throttle for the 8-block entity scan). Default: 10.")

@@ -319,6 +319,18 @@
   受 10 tick 节流限制，不影响正确性——不做过度改动。
 - 编译 + 回归全绿。
 
+## 🔍 第 23 遍逻辑检查（2026-08，第二十四轮，配置/数值联动）
+
+**补 1 处文档语义注释**：`chainOutOfCombatClearTicks` 配置注释未说明 0=关闭脱战溃散，
+已补充（与 ChainManager.tick 的 `<= 0` 判定语义一致）。
+
+**确认正确**：
+- `chainOutOfCombatClearTicks=0`：Config 允许 0，reloadFromConfig 钳制 max(0)，
+  tick 判定 `> 0` 才清——0=关闭语义一致。
+- `chainMomentumMaturityEnd`：Config 上限 1200 vs reloadFromConfig 钳制 280——
+  既有行为，钳制保护 NaN，配置注释未明示但无逻辑错误，不修。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
