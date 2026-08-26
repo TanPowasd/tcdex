@@ -49,6 +49,7 @@ public final class PlayerChainCapability {
     private static final String KEY_DETONATE_COOLDOWN = "detonateCooldown";
     private static final String KEY_BUFF_TICKS = "chainBuffTicks";
     private static final String KEY_LAST_ACTION = "lastActionTime";
+    private static final String KEY_LAST_ACTION_REQUEST = "lastActionRequestTime";
 
     private static final String ENTRY_ELEMENT = "element";
     private static final String ENTRY_TIME = "time";
@@ -92,6 +93,7 @@ public final class PlayerChainCapability {
             tag.putInt(KEY_DETONATE_COOLDOWN, instance.getDetonateCooldown());
             tag.putInt(KEY_BUFF_TICKS, instance.getChainBuffTicks());
             tag.putLong(KEY_LAST_ACTION, instance.getLastActionTime());
+            tag.putLong(KEY_LAST_ACTION_REQUEST, instance.getLastActionRequestTime());
             return tag;
         }
 
@@ -111,6 +113,11 @@ public final class PlayerChainCapability {
             // tick 被脱战溃散整体清空（审计 #16）。
             if (nbt.contains(KEY_LAST_ACTION)) {
                 instance.markAction(nbt.getLong(KEY_LAST_ACTION));
+            }
+            // lastActionRequestTime（服务端按键节流）也纳入往返——旧存档无该键时
+            // 保持 ACTION_NEVER（重登后首个按键包放行 1 次，影响极小，见审计 #21/#27）。
+            if (nbt.contains(KEY_LAST_ACTION_REQUEST)) {
+                instance.setLastActionRequestTime(nbt.getLong(KEY_LAST_ACTION_REQUEST));
             }
         }
 

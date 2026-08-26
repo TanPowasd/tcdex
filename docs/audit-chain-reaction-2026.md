@@ -234,6 +234,19 @@
 - 构建不受文档删除影响（回归全绿，compileJava 通过）。
 - 工作区仅剩用户调试文件 ElementalDamageEvents.java（未触碰）。
 
+## 🔍 第 15 遍逻辑检查（2026-08，第十六轮，持久化/NBT 往返）
+
+### 发现并修复 1 个一致性缺陷
+- **`lastActionRequestTime` 未纳入 NBT 往返**：第 1 遍给 PlayerChainData 补了
+  clearAll/copyFrom 的 lastActionRequestTime，但 PlayerChainCapability 的 serializeNBT/
+  deserializeNBT 漏了该字段——重登后节流时间戳回到 ACTION_NEVER（首个按键包放行 1 次）。
+  修复：serializeNBT 写 KEY_LAST_ACTION_REQUEST、deserializeNBT 读回（旧存档无该键时
+  保持 ACTION_NEVER，向后兼容）。
+- 其余 NBT 字段往返完整：MAIN/FOCUS_CHAIN、FOCUS_TARGET/UUID、GROUP_OVERFLOW、
+  DETONATE_COOLDOWN、BUFF_TICKS、LAST_ACTION。ElementStatus 冷却表是运行时数据不存档
+  （既有设计）。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
