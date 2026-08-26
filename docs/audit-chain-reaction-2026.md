@@ -139,6 +139,18 @@
   这是既有架构问题（两个 HIGHEST 处理器），且 ElementalDamageEvents 是用户调试中的文件，
   不擅自改动优先级。
 
+## 🔍 第 6 遍逻辑检查（2026-08，第八轮，复查第 5 遍改动）
+
+**未发现新 bug。** 复查确认：
+- `CHAIN_CHANGE_THROTTLE`：服务端游戏线程单线程访问（HashMap 安全），登出/停止清理已登记，
+  跨世界 gameTime 相同场景误判影响极小（多触发一次无害）。
+- 节流语义：同 tick 只触发一次 CHAIN_CHANGE，正常多元素快速攻击（不同 tick）不受影响。
+- `TcdexWorldStateEvents`：停止清全表、登出清单玩家，import 完整。
+- `onElementAction` 节流块：addElement 先更新链，再节流触发 CHAIN_CHANGE，顺序正确。
+- 依赖链一致性：ElementEnergyManager 棱镜爆发与 ElementBurstRegistry 都用
+  ReactionEffects.damage（派生+无敌帧）。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
