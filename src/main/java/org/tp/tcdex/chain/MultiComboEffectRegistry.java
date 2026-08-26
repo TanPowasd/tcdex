@@ -77,7 +77,7 @@ public final class MultiComboEffectRegistry {
         return sb.toString();
     }
 
-    /** 查找链中所有已覆盖的多元素组合效果 */
+    /** 查找链中所有已覆盖的多元素组合效果（按元素数量降序 → 伤害降序 → id 字典序，确定性） */
     public static List<MultiComboEffect> findFor(Collection<Element> available) {
         List<MultiComboEffect> result = new ArrayList<>();
         for (MultiComboEffect effect : EFFECTS.values()) {
@@ -85,6 +85,15 @@ public final class MultiComboEffectRegistry {
                 result.add(effect);
             }
         }
+        // 旧实现返回 HashMap 迭代序（哈希桶偶然序），调用方只取前 N 条，
+        // 导致「同一条链触发哪个组合」无法预测。改为显式排序：元素越多越优先，
+        // 同元素数时伤害越高越优先，再按 id 字典序保证稳定。
+        // 注意：reversed() 必须分别作用于单个比较器，作用于整链会把前面的
+        // 排序也反转（曾导致元素数升序优先，见逻辑检查）。
+        result.sort(Comparator
+                .comparingInt((MultiComboEffect e) -> e.elements().size()).reversed()
+                .thenComparing(Comparator.comparing(MultiComboEffect::damage).reversed())
+                .thenComparing(e -> key(e.elements())));
         return result;
     }
 

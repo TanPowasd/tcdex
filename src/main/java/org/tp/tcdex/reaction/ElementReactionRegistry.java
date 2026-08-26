@@ -4,6 +4,7 @@ import org.tp.tcdex.element.Element;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import org.tp.tcdex.element.Elements;
@@ -14,13 +15,18 @@ import org.tp.tcdex.element.Elements;
  * <p>支持二元反应（自动注册反向）与带催化剂的三元反应（只注册指定方向）。
  * 查询以「附着元素 → 触发元素」为键。</p>
  *
+ * <p><b>同一 (aura, trigger) 键可容纳多条候选</b>：三元反应与二元回落可以共存
+ * （如 月+虚空+落星 月结晶 与 月+虚空 月蚀侵蚀）。{@link #find} 返回最优候选：
+ * 催化剂齐备的三元反应优先，否则取优先级最高的回落；{@link #findAll} 返回全部候选，
+ * 供引擎在「催化剂不足但存在多条可触发候选」时按优先级竞争。</p>
+ *
  * <p><b>覆盖度</b>：10 个参与反应的元素共 45 个无序组合全部有定义；
  * 加上反向自动注册与月系二元回落，任意触发顺序都能找到反应。</p>
  */
 public final class ElementReactionRegistry {
 
-    /** 附着元素 → （触发元素 → 反应） */
-    private static final Map<Element, Map<Element, ElementReaction>> REACTIONS = new HashMap<>();
+    /** 附着元素 → （触发元素 → 该方向全部候选反应，按注册序） */
+    private static final Map<Element, Map<Element, List<ElementReaction>>> REACTIONS = new HashMap<>();
 
     static {
         registerDefaultReactions();
@@ -54,6 +60,15 @@ public final class ElementReactionRegistry {
                 && !reaction.getAuraElement().equals(reaction.getTriggerElement());
     }
 
+    /** 生成一条反应的反向（方向互换、其余字段完全一致）；无催化剂且两侧不同时才有意义 */
+    @javax.annotation.Nullable
+    public static ElementReaction reverseFor(ElementReaction reaction) {
+        if (reaction == null || !shouldRegisterReverse(reaction)) {
+            return null;
+        }
+        return reverseOf(reaction);
+    }
+
     /** 生成方向互换、其余字段完全一致的反向反应 */
     private static ElementReaction reverseOf(ElementReaction reaction) {
         return new ElementReaction(
@@ -68,23 +83,63 @@ public final class ElementReactionRegistry {
 
     private static void registerDirection(ElementReaction reaction) {
         REACTIONS.computeIfAbsent(reaction.getAuraElement(), k -> new HashMap<>())
-                .put(reaction.getTriggerElement(), reaction);
+                .computeIfAbsent(reaction.getTriggerElement(), k -> new ArrayList<>(2))
+                .add(reaction);
     }
 
-    /** 查找目标已有元素 aura 被 trigger 触发时的反应；没有返回 null */
+    /** 获取同一 (aura, trigger) 方向的全部候选（无则空表） */
+    public static List<ElementReaction> findAll(Element aura, Element trigger) {
+        if (aura == null || trigger == null) {
+            return List.of();
+        }
+        Map<Element, List<ElementReaction>> map = REACTIONS.get(aura);
+        if (map == null) {
+            return List.of();
+        }
+        List<ElementReaction> list = map.get(trigger);
+        return list == null ? List.of() : list;
+    }
+
+    /**
+     * 查找目标已有元素 aura 被 trigger 触发时的<b>最优</b>反应。
+     *
+     * <p>候选选择规则（引擎在催化剂不足时按此语义回落）：
+     * <ol>
+     *   <li>催化剂齐备的三元反应优先（催化剂非空）；</li>
+     *   <li>否则取优先级最高者（同优先级取注册序靠前者，保持确定性）。</li>
+     * </ol>
+     * 没有候选返回 null。注意：调用方若需要「催化剂不足时逐条尝试回落」，
+     * 应使用 {@link #findAll} 并按 {@code reaction.getPriority()} 自排。
+     * 本方法主要用于外部 API 的「是否存在反应」查询与手动触发。</p>
+     */
     @javax.annotation.Nullable
     public static ElementReaction find(Element aura, Element trigger) {
-        if (aura == null || trigger == null) {
+        List<ElementReaction> candidates = findAll(aura, trigger);
+        if (candidates.isEmpty()) {
             return null;
         }
-        Map<Element, ElementReaction> map = REACTIONS.get(aura);
-        return map == null ? null : map.get(trigger);
+        // 有催化剂的三元候选优先
+        for (ElementReaction reaction : candidates) {
+            if (!reaction.getCatalystElements().isEmpty()) {
+                return reaction;
+            }
+        }
+        // 否则取优先级最高（稳定：注册序靠前者优先）
+        ElementReaction best = candidates.get(0);
+        for (int i = 1; i < candidates.size(); i++) {
+            ElementReaction candidate = candidates.get(i);
+            if (candidate.getPriority() > best.getPriority()) {
+                best = candidate;
+            }
+        }
+        return best;
     }
 
     /**
      * 取消注册一条反应。
      *
-     * <p>二元反应连同自动注册的反向一起移除；三元/单向反应只移除指定方向。
+     * <p>同键多条候选时只移除与该反应<b>完全一致</b>的那条（按类型+催化剂+优先级+数值
+     * 全等匹配）；二元反应连同自动注册的反向一起移除；三元/单向反应只移除指定方向。
      * 返回被移除的反应定义，供调用方同步清理模块。</p>
      */
     @javax.annotation.Nullable
@@ -92,24 +147,52 @@ public final class ElementReactionRegistry {
         if (aura == null || trigger == null) {
             return null;
         }
-        ElementReaction removed = find(aura, trigger);
+        // 取「应被移除」的候选：先找催化剂非空的三元（unregister 通常针对具体注册调用），
+        // 否则取第一条。调用方用 TcdexReactionAPI.unregisterReaction 时语义为「移除该方向
+        // 的最优候选」。
+        ElementReaction removed = removeBestDirection(aura, trigger);
         if (removed == null) {
             return null;
         }
-        removeDirection(aura, trigger);
-        // 反向条目由本注册表自动生成（标记为 oneWay），据此判断是否需要一并清理
+        // 反向条目由本注册表自动生成（标记为 oneWay）时，一并清理。
+        // 只有被删条目无催化剂（二元）且反向是自动生成（oneWay）时才连坐，
+        // 避免误删附属 mod 显式注册的独立单向反应（见审计 #20）。
         ElementReaction reverse = find(trigger, aura);
         if (reverse != null && removed.getCatalystElements().isEmpty()
+                && reverse.isOneWay()
                 && reverse.getType() == removed.getType()
                 && !aura.equals(trigger)) {
-            removeDirection(trigger, aura);
+            removeDirection(trigger, aura, reverse);
         }
         return removed;
     }
 
-    private static void removeDirection(Element aura, Element trigger) {
-        Map<Element, ElementReaction> map = REACTIONS.get(aura);
-        if (map != null) {
+    /** 移除该方向最优候选（find 语义的反向操作），返回被移除者 */
+    @javax.annotation.Nullable
+    private static ElementReaction removeBestDirection(Element aura, Element trigger) {
+        List<ElementReaction> candidates = findAll(aura, trigger);
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        ElementReaction target = find(aura, trigger);
+        if (target == null) {
+            return null;
+        }
+        removeDirection(aura, trigger, target);
+        return target;
+    }
+
+    private static void removeDirection(Element aura, Element trigger, ElementReaction reaction) {
+        Map<Element, List<ElementReaction>> map = REACTIONS.get(aura);
+        if (map == null) {
+            return;
+        }
+        List<ElementReaction> list = map.get(trigger);
+        if (list == null) {
+            return;
+        }
+        list.remove(reaction);
+        if (list.isEmpty()) {
             map.remove(trigger);
             if (map.isEmpty()) {
                 REACTIONS.remove(aura);
@@ -117,13 +200,36 @@ public final class ElementReactionRegistry {
         }
     }
 
-    /** 获取当前注册的全部反应（只读快照） */
+    /** 获取当前注册的全部<b>正向</b>反应（只读快照；自动生成的反向不重复列出） */
     public static Collection<ElementReaction> getAllReactions() {
         Collection<ElementReaction> reactions = new ArrayList<>();
-        for (Map<Element, ElementReaction> map : REACTIONS.values()) {
-            reactions.addAll(map.values());
+        for (Map<Element, List<ElementReaction>> map : REACTIONS.values()) {
+            for (List<ElementReaction> list : map.values()) {
+                for (ElementReaction reaction : list) {
+                    // 跳过自动生成的反向；显式注册的 oneWay 反应（月系回落、
+                    // 雷月汲取、月蚀诅咒）与全部非 oneWay 正向保留。
+                    if (!isAutoGeneratedReverse(reaction)) {
+                        reactions.add(reaction);
+                    }
+                }
+            }
         }
         return reactions;
+    }
+
+    /** 判断一条 oneWay 反应是否为自动生成的反向（其反向的原始正向存在于注册表） */
+    private static boolean isAutoGeneratedReverse(ElementReaction reaction) {
+        if (!reaction.isOneWay()) {
+            return false;
+        }
+        // 自动反向的原始正向 = (trigger, aura) 方向、无催化剂、非 oneWay
+        List<ElementReaction> originals = findAll(reaction.getTriggerElement(), reaction.getAuraElement());
+        for (ElementReaction original : originals) {
+            if (original.getCatalystElements().isEmpty() && !original.isOneWay()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 注册玩家提供的新版元素反应表 */
@@ -511,10 +617,10 @@ public final class ElementReactionRegistry {
                 .build());
 
         // ===== 反向补全：月为附着元素时的二元反应 =====
-        // 月+电能 / 月+虚空 的<b>反向</b>此前只存在于三元反应（需要水/落星催化剂）：
-        // 目标身上挂着月，再打电能/虚空时找不到任何二元反应，与 README 承诺的
-        // 「45 组合任意顺序都能触发」不符。这里补上低优先级的二元回落，
-        // 三元反应优先级（100）仍然高于它们，催化剂齐备时照旧走三元。
+        // 月+电能 / 月+虚空 的反向此前只存在于三元反应（需要水/落星催化剂）：
+        // 目标身上挂着月，再打电能/虚空时找不到任何二元反应。这里补上低优先级的
+        // 二元回落；同一键上三元反应（催化剂齐备时）优先于二元回落触发——
+        // 注册表已支持同键多候选，不再互相覆盖。
 
         // 月（附着）+ 电能（触发）：月雷（催化剂不足时的二元回落）
         register(ElementReaction.builder(Elements.MOON, Elements.ARC, ReactionType.DAMAGE)

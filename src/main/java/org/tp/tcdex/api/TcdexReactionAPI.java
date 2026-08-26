@@ -33,10 +33,13 @@ public final class TcdexReactionAPI {
     public static void registerReaction(ElementReaction reaction) {
         ElementReactionRegistry.register(reaction);
         ReactionModuleRegistry.ensure(reaction);
-        // 二元反应会自动注册反向，这里同时确保反向也有默认模块
+        // 二元反应会自动注册反向，这里同时确保反向也有默认模块。
+        // 反向模块直接用「反向反应」本身构建，避免 find 返回催化剂优先的三元候选。
         if (reaction.getCatalystElement() == null && !reaction.getAuraElement().equals(reaction.getTriggerElement())) {
-            ElementReaction reverse = ElementReactionRegistry.find(reaction.getTriggerElement(), reaction.getAuraElement());
-            ReactionModuleRegistry.ensure(reverse);
+            ElementReaction reverse = ElementReactionRegistry.reverseFor(reaction);
+            if (reverse != null) {
+                ReactionModuleRegistry.ensure(reverse);
+            }
         }
     }
 
@@ -51,10 +54,13 @@ public final class TcdexReactionAPI {
         if (removed == null) {
             return;
         }
-        ReactionModuleRegistry.unregister(aura, trigger);
+        ReactionModuleRegistry.unregister(aura, trigger, removed.getType());
         // 二元反应注册时会自动注册反向，这里同步清理反向模块
         if (removed.getCatalystElement() == null && !removed.getAuraElement().equals(removed.getTriggerElement())) {
-            ReactionModuleRegistry.unregister(removed.getTriggerElement(), removed.getAuraElement());
+            ElementReaction reverse = ElementReactionRegistry.find(removed.getTriggerElement(), removed.getAuraElement());
+            if (reverse != null) {
+                ReactionModuleRegistry.unregister(removed.getTriggerElement(), removed.getAuraElement(), reverse.getType());
+            }
         }
     }
 

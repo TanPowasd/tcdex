@@ -116,6 +116,7 @@ public class PlayerChainData implements IPlayerChainData {
         chainBuffTicks = 0;
         lastActionTime = ACTION_NEVER;
         nextGroupScanTime = 0L;
+        lastActionRequestTime = ACTION_NEVER;
     }
 
     @Override
@@ -134,6 +135,7 @@ public class PlayerChainData implements IPlayerChainData {
         chainBuffTicks = other.getChainBuffTicks();
         lastActionTime = other.getLastActionTime();
         nextGroupScanTime = other.getNextGroupScanTime();
+        lastActionRequestTime = other.getLastActionRequestTime();
     }
 
     @Override
@@ -198,6 +200,9 @@ public class PlayerChainData implements IPlayerChainData {
 
     @Override
     public void removeExpired(long now, int lifetimeTicks) {
+        // 时间回拨（跨存档导入、/time set、备份回滚）会让差值变负——负差永远
+        // 不大于 lifetime，链条目变成永久不过期的「僵尸链」（审计 #28）。
+        // lastUsedTime 在未来时按「刚使用」处理（不立即过期）。
         mainChain.removeIf(entry -> now - entry.lastUsedTime() > lifetimeTicks);
         focusChain.removeIf(entry -> now - entry.lastUsedTime() > lifetimeTicks);
     }

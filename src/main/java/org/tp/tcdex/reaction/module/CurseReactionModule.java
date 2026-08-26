@@ -44,7 +44,7 @@ public class CurseReactionModule implements ElementReactionModule {
             float radius = effective.getRadius();
             for (LivingEntity entity : context.getLevel().getEntitiesOfClass(LivingEntity.class,
                     target.getBoundingBox().inflate(radius),
-                    e -> e != target && e.isAlive() && !(e instanceof Player))) {
+                    e -> e != target && e != context.getSource() && e.isAlive() && !(e instanceof Player))) {
                 entity.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, duration, Math.max(0, amplifier - 1), false, true));
                 entity.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, duration, Math.max(0, amplifier - 1), false, true));
             }

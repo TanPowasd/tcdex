@@ -60,6 +60,11 @@ public class TranscendenceEvents {
         if (event.getEntity().level().isClientSide) {
             return;
         }
+        // 派生伤害（连携引爆/残响/反应）击杀不给玩家充能——否则一次 AOE
+        // 击杀多只怪会让超越/元素能量双槽瞬间充满（与 onPlayerAttackHit 同守卫）。
+        if (ModDamageSources.isDerivedDamage(event.getSource())) {
+            return;
+        }
         Player player = eventPlayer(event.getSource());
         if (player == null || player == event.getEntity()) {
             return;

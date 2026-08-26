@@ -106,6 +106,9 @@ public final class PlayerChainCapability {
             instance.setGroupOverflow(nbt.getFloat(KEY_GROUP_OVERFLOW));
             instance.setDetonateCooldown(nbt.getInt(KEY_DETONATE_COOLDOWN));
             instance.setChainBuffTicks(nbt.getInt(KEY_BUFF_TICKS));
+            // 旧存档可能无 KEY_LAST_ACTION：lastActionTime 保持 ACTION_NEVER，
+            // 由 ChainManager.tick 在「链非空」时惰性初始化为当前时间，避免首个
+            // tick 被脱战溃散整体清空（审计 #16）。
             if (nbt.contains(KEY_LAST_ACTION)) {
                 instance.markAction(nbt.getLong(KEY_LAST_ACTION));
             }

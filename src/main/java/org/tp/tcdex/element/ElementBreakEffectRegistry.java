@@ -69,9 +69,10 @@ public final class ElementBreakEffectRegistry {
 
         register(Elements.ARC, new ElementBreakEffect() {
             @Override public void onBreakEnter(Level level, LivingEntity self, Element source) {
-                DamageSource zap = ModDamageSources.element(self, Elements.ARC);
+                DamageSource zap = ModDamageSources.derivedElement(self, Elements.ARC);
                 for (LivingEntity e : area(level, self, 3.0)) {
                     e.hurt(zap, 3.0f);
+                    e.invulnerableTime = 0;
                 }
                 level.playSound(null, self.getX(), self.getY(), self.getZ(),
                         SoundEvents.LIGHTNING_BOLT_IMPACT, SoundSource.HOSTILE, 0.7F, 1.5F);
@@ -85,7 +86,8 @@ public final class ElementBreakEffectRegistry {
                     if (d < best) { best = d; nearest = e; }
                 }
                 if (nearest != null) {
-                    nearest.hurt(ModDamageSources.element(self, Elements.ARC), 2.0f);
+                    nearest.hurt(ModDamageSources.derivedElement(self, Elements.ARC), 2.0f);
+                    nearest.invulnerableTime = 0;
                     if (level instanceof ServerLevel server) {
                         server.sendParticles(ParticleTypes.ELECTRIC_SPARK,
                                 nearest.getX(), nearest.getY() + 1.0, nearest.getZ(),
@@ -97,9 +99,10 @@ public final class ElementBreakEffectRegistry {
 
         register(Elements.VOID, new ElementBreakEffect() {
             @Override public void onBreakEnter(Level level, LivingEntity self, Element source) {
-                DamageSource boom = ModDamageSources.element(self, Elements.VOID);
+                DamageSource boom = ModDamageSources.derivedElement(self, Elements.VOID);
                 for (LivingEntity e : area(level, self, 2.5)) {
                     e.hurt(boom, 4.0f);
+                    e.invulnerableTime = 0;
                 }
                 level.playSound(null, self.getX(), self.getY(), self.getZ(),
                         SoundEvents.GENERIC_EXPLODE, SoundSource.HOSTILE, 0.7F, 1.3F);
@@ -130,9 +133,10 @@ public final class ElementBreakEffectRegistry {
 
         register(Elements.PRISM, new ElementBreakEffect() {
             @Override public void onBreakEnter(Level level, LivingEntity self, Element source) {
-                DamageSource splash = ModDamageSources.element(self, Elements.PRISM);
+                DamageSource splash = ModDamageSources.derivedElement(self, Elements.PRISM);
                 for (LivingEntity e : area(level, self, 3.0)) {
                     e.hurt(splash, 3.0f);
+                    e.invulnerableTime = 0;
                 }
                 level.playSound(null, self.getX(), self.getY(), self.getZ(),
                         SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.HOSTILE, 0.9F, 1.4F);
@@ -192,7 +196,8 @@ public final class ElementBreakEffectRegistry {
                 e.hurtMarked = true;
             }
             if (sinkstar) {
-                e.hurt(ModDamageSources.element(center, Elements.SINKSTAR), 2.0f);
+                e.hurt(ModDamageSources.derivedElement(center, Elements.SINKSTAR), 2.0f);
+                e.invulnerableTime = 0;
             }
         }
     }

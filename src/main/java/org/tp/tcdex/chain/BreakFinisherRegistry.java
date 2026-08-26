@@ -14,13 +14,13 @@ import org.tp.tcdex.damage.ModDamageSources;
 import org.tp.tcdex.element.Element;
 
 import javax.annotation.Nullable;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.HashMap;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.tp.tcdex.element.Elements;
 
 /**
@@ -29,6 +29,11 @@ import org.tp.tcdex.element.Elements;
  * <p>按破绽来源元素（{@code IElementalEntity#getBreakSource()}）分派专属终结形态。
  * 附属可通过 {@link #register(Element, BreakFinisher)} 覆盖内置形态或
  * 为 null 键（无来源元素）提供自定义回落行为。</p>
+ *
+ * <p><b>并发安全</b>：附属 mod 可能在游戏运行期间注册/覆盖终结技，而终结结算在
+ * 游戏线程读表。FINISHERS/NAMES 用 {@link ConcurrentHashMap}、CHAIN_FINISHERS 用
+ * {@link CopyOnWriteArrayList}——旧实现用非并发容器，运行期注册会在终结迭代时抛
+ * {@code ConcurrentModificationException}（审计 #12）。</p>
  */
 public final class BreakFinisherRegistry {
 
@@ -37,11 +42,9 @@ public final class BreakFinisherRegistry {
     /** 破绽终结附加伤害（对目标本身） */
     private static final float FINISHER_BONUS_DAMAGE = 6.0f;
 
-    private static final Map<Element, BreakFinisher> FINISHERS = new HashMap<>();
-    private static final Map<Element, String> NAMES = new HashMap<>();
-
-    /** 按连携元素组合匹配的终结技（比破绽来源更优先） */
-    private static final List<ChainFinisherEntry> CHAIN_FINISHERS = new ArrayList<>();
+    private static final Map<Element, BreakFinisher> FINISHERS = new ConcurrentHashMap<>();
+    private static final Map<Element, String> NAMES = new ConcurrentHashMap<>();
+    private static final List<ChainFinisherEntry> CHAIN_FINISHERS = new CopyOnWriteArrayList<>();
 
     /** 未注册来源/动态元素使用的基础回落终结 */
     private static BreakFinisher FALLBACK = new BreakFinisher() {
@@ -51,7 +54,8 @@ public final class BreakFinisherRegistry {
                 return;
             }
             Element element = elements.get(0);
-            target.hurt(ModDamageSources.element(player, element), 4.0f);
+            target.hurt(ModDamageSources.derivedElement(player, element), 4.0f);
+            target.invulnerableTime = 0;
             burst(level, target, element, ParticleTypes.FIREWORK, 20);
             play(level, target, SoundEvents.AMETHYST_BLOCK_CHIME, 1.2f);
         }
@@ -207,7 +211,8 @@ public final class BreakFinisherRegistry {
                         break;
                     }
                     jumps++;
-                    near.hurt(ModDamageSources.element(player, Elements.ARC), FINISHER_BONUS_DAMAGE * 0.6f);
+                    near.hurt(ModDamageSources.derivedElement(player, Elements.ARC), FINISHER_BONUS_DAMAGE * 0.6f);
+                    near.invulnerableTime = 0;
                     near.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 40, 0, false, true));
                     level.sendParticles(ParticleTypes.ELECTRIC_SPARK,
                             near.getX(), near.getY() + 1, near.getZ(), 12, 0.3, 0.5, 0.3, 0.05);
@@ -224,7 +229,8 @@ public final class BreakFinisherRegistry {
                 float volatileDamage = Math.max(4.0f, target.getMaxHealth() * 0.10f);
                 hurtTarget(level, player, target, Elements.VOID, volatileDamage);
                 for (LivingEntity near : areaTargets(level, target)) {
-                    near.hurt(ModDamageSources.element(player, Elements.VOID), volatileDamage * 0.5f);
+                    near.hurt(ModDamageSources.derivedElement(player, Elements.VOID), volatileDamage * 0.5f);
+                    near.invulnerableTime = 0;
                     near.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 100, 1, false, true));
                 }
                 burst(level, target, Elements.VOID, ParticleTypes.PORTAL, 40);
@@ -268,7 +274,8 @@ public final class BreakFinisherRegistry {
                 hurtTarget(level, player, target, Elements.MOON, FINISHER_BONUS_DAMAGE * 1.2f);
                 for (LivingEntity near : areaTargets(level, target)) {
                     near.addEffect(new MobEffectInstance(MobEffects.DARKNESS, 60, 0, false, true));
-                    near.hurt(ModDamageSources.element(player, Elements.MOON), FINISHER_BONUS_DAMAGE * 0.4f);
+                    near.hurt(ModDamageSources.derivedElement(player, Elements.MOON), FINISHER_BONUS_DAMAGE * 0.4f);
+                    near.invulnerableTime = 0;
                 }
                 level.sendParticles(ParticleTypes.SQUID_INK,
                         target.getX(), target.getY() + 1, target.getZ(), 36, 0.6, 0.7, 0.6, 0.02);
@@ -294,13 +301,15 @@ public final class BreakFinisherRegistry {
     private static void hurtArea(ServerLevel level, Player player, LivingEntity target,
                                  Element element, float damage) {
         for (LivingEntity near : areaTargets(level, target)) {
-            near.hurt(ModDamageSources.element(player, element), damage);
+            near.hurt(ModDamageSources.derivedElement(player, element), damage);
+            near.invulnerableTime = 0;
         }
     }
 
     private static void hurtTarget(ServerLevel level, Player player, LivingEntity target,
                                    Element element, float damage) {
-        target.hurt(ModDamageSources.element(player, element), damage);
+        target.hurt(ModDamageSources.derivedElement(player, element), damage);
+        target.invulnerableTime = 0;
     }
 
     private static List<LivingEntity> areaTargets(ServerLevel level, LivingEntity center) {

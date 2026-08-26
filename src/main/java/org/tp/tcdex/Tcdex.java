@@ -65,10 +65,11 @@ public class Tcdex {
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
+        // 先加载自定义元素，再加载链/精通——链 JSON 的 contains/exclude 可能引用
+        // 自定义元素 id，加载顺序颠倒会让这些元素解析失败被静默丢弃（审计 #18）。
+        CustomElementJsonLoader.loadAll();
         // config/tcdex-chain/*.json 简易元素链
         ChainJsonLoader.loadAll();
-        // config/tcdex-elements/*.json 自定义元素
-        CustomElementJsonLoader.loadAll();
         // config/tcdex-mastery/*.json 自定义精通树
         MasteryJsonLoader.loadAll();
 

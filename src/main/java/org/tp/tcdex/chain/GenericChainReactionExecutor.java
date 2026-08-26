@@ -18,6 +18,7 @@ import org.tp.tcdex.reaction.ElementReactionEngine;
 import org.tp.tcdex.reaction.ReactionType;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
@@ -40,7 +41,9 @@ public final class GenericChainReactionExecutor {
             return 0;
         }
         GenericChainContext context = new GenericChainContext(player, elements, time, target);
-        List<GenericChainReaction> reactions = TcdexChainRegistry.getGenericReactions();
+        // 注册表返回的是不可修改快照——排序前必须先拷贝，否则对 unmodifiableList 调用
+        // sort() 会抛 UnsupportedOperationException（每次元素攻击/引爆都崩，攻击被吞）
+        List<GenericChainReaction> reactions = new ArrayList<>(TcdexChainRegistry.getGenericReactions());
         reactions.sort(Comparator.comparingInt(GenericChainReaction::getPriority).reversed());
 
         int triggered = 0;
@@ -80,7 +83,11 @@ public final class GenericChainReactionExecutor {
             case DAMAGE -> {
                 float damage = effect.getDamage();
                 for (LivingEntity targetEntity : areaTargets) {
-                    targetEntity.hurt(ModDamageSources.element(player, context.getElements().get(0)), damage);
+                    // 派生元素伤害：不再触发新元素反应；结算后释放无敌帧，
+                    // 避免链反应 AOE 把周围目标的无敌帧借走导致玩家普攻被吞。
+                    targetEntity.hurt(ModDamageSources.derivedElement(player,
+                            context.getElements().get(0)), damage);
+                    targetEntity.invulnerableTime = 0;
                 }
             }
             case CONTROL -> {

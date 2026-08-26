@@ -13,6 +13,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.tp.tcdex.reaction.ReactionEffects;
 
 import java.util.List;
 import java.util.Map;
@@ -43,7 +44,7 @@ public final class ElementBurstRegistry {
             @Override
             public void execute(Level level, Player player, List<LivingEntity> targets, Element element) {
                 for (LivingEntity target : targets) {
-                    target.hurt(player.damageSources().indirectMagic(player, null), 10.0f);
+                    ReactionEffects.damage(target, player, element, 10.0f);
                 }
                 play(level, player, ParticleTypes.FIREWORK, SoundEvents.GENERIC_EXPLODE, 30);
             }
@@ -61,7 +62,7 @@ public final class ElementBurstRegistry {
     private static void registerDefaults() {
         register(Elements.SOLAR, (level, player, targets, element) -> {
             for (LivingEntity t : targets) {
-                t.hurt(player.damageSources().indirectMagic(player, null), 12.0f);
+                ReactionEffects.damage(t, player, element, 12.0f);
                 t.setSecondsOnFire(5);
             }
             play(level, player, ParticleTypes.FLAME, SoundEvents.GENERIC_EXPLODE, 30);
@@ -71,7 +72,7 @@ public final class ElementBurstRegistry {
             int count = 0;
             for (LivingEntity t : targets) {
                 if (count >= 5) break;
-                t.hurt(player.damageSources().indirectMagic(player, null), 8.0f);
+                ReactionEffects.damage(t, player, element, 8.0f);
                 t.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 60, 2, false, true));
                 count++;
             }
@@ -80,7 +81,7 @@ public final class ElementBurstRegistry {
 
         register(Elements.VOID, (level, player, targets, element) -> {
             for (LivingEntity t : targets) {
-                t.hurt(player.damageSources().indirectMagic(player, null), 10.0f);
+                ReactionEffects.damage(t, player, element, 10.0f);
                 t.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 100, 2, false, true));
             }
             play(level, player, ParticleTypes.SCULK_SOUL, SoundEvents.WITHER_HURT, 30);
@@ -108,7 +109,7 @@ public final class ElementBurstRegistry {
                 Vec3 toCenter = player.position().subtract(t.position()).normalize().scale(1.2);
                 t.setDeltaMovement(t.getDeltaMovement().add(toCenter));
                 t.hurtMarked = true;
-                t.hurt(player.damageSources().indirectMagic(player, null), 8.0f);
+                ReactionEffects.damage(t, player, element, 8.0f);
             }
             play(level, player, ParticleTypes.END_ROD, SoundEvents.WITHER_BREAK_BLOCK, 30);
         });

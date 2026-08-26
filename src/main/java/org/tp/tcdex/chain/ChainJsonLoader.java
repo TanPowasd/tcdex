@@ -54,21 +54,23 @@ public final class ChainJsonLoader {
             String content = Files.readString(path);
             JsonElement root = JsonParser.parseString(content);
             if (root.isJsonArray()) {
+                int index = 0;
                 for (JsonElement element : root.getAsJsonArray()) {
                     if (element.isJsonObject()) {
-                        parseReaction(element.getAsJsonObject(), path);
+                        parseReaction(element.getAsJsonObject(), path, index++);
                     }
                 }
             } else if (root.isJsonObject()) {
                 JsonObject object = root.getAsJsonObject();
                 if (object.has("reactions") && object.get("reactions").isJsonArray()) {
+                    int index = 0;
                     for (JsonElement element : object.getAsJsonArray("reactions")) {
                         if (element.isJsonObject()) {
-                            parseReaction(element.getAsJsonObject(), path);
+                            parseReaction(element.getAsJsonObject(), path, index++);
                         }
                     }
                 } else {
-                    parseReaction(object, path);
+                    parseReaction(object, path, 0);
                 }
             }
         } catch (Exception e) {
@@ -76,10 +78,13 @@ public final class ChainJsonLoader {
         }
     }
 
-    private static void parseReaction(JsonObject json, Path path) {
+    private static void parseReaction(JsonObject json, Path path, int index) {
         String id = getString(json, "id", null);
         if (id == null || id.isBlank()) {
-            id = path.getFileName().toString().replace(".json", "");
+            // 数组内多条不写 id 时全部得到同一文件名 id，会被 registerGenericReaction
+            // 的去重逻辑逐条覆盖（审计 #18）。加序号后缀保证唯一。
+            String base = path.getFileName().toString().replace(".json", "");
+            id = index == 0 ? base : base + "_" + index;
         }
 
         ChainTriggerTime[] triggerTimes = parseTriggerTimes(json);
@@ -128,7 +133,7 @@ public final class ChainJsonLoader {
         float radius = getFloat(json, "radius", 0.0f);
         int duration = getInt(json, "duration", 0);
         float intensity = getFloat(json, "intensity", 1.0f);
-        boolean selfBuff = getBoolean(json, "selfBuff", false);
+        boolean selfBuff = getBoolean(json, "selfBuff", true);
         boolean triggerReactions = getBoolean(json, "triggerReactions", false);
         return new GenericChainEffect(type, damage, radius, duration, intensity, selfBuff, triggerReactions);
     }

@@ -47,14 +47,18 @@ public class ElementStatus {
      * 获取与某对手元素的上次反应时间。
      *
      * @param otherId 对手元素 id（触发元素或附着元素，取决于调用方视角）
-     * @return gameTime；从未反应过返回 0
+     * @return gameTime；从未反应过返回 {@link #NEVER_REACTED}
      */
     public long getReactionTime(String otherId) {
         if (reactionCooldowns == null || otherId == null) {
-            return 0L;
+            return NEVER_REACTED;
         }
-        return reactionCooldowns.getOrDefault(otherId, 0L);
+        return reactionCooldowns.getOrDefault(otherId, NEVER_REACTED);
     }
+
+    /** 从未反应过的哨兵：Long.MIN_VALUE（不能用 0——新世界 gameTime 从 0 递增，
+     *  0 会让冷却判定「now - 0 < cooldown」在新世界开局头几秒拒绝所有反应，见审计 #22） */
+    public static final long NEVER_REACTED = Long.MIN_VALUE;
 
     /** 记录与某对手元素的反应时间 */
     public void markReaction(String otherId, long gameTime) {

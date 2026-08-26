@@ -144,6 +144,9 @@ public final class ChainAreaManager {
         for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e.isAlive() && !(e instanceof Player))) {
             entity.hurt(entity.damageSources().magic(), totalDamage);
+            // 释放无敌帧：领域每 10 tick 一跳，若不重置会被上一跳留下的 20 tick
+            // 无敌帧吞掉下一跳（风暴/裂隙自吞伤害频率减半），且吞掉玩家后续普攻。
+            entity.invulnerableTime = 0;
             for (Element element : area.elements) {
                 IElementalEntity.of(entity).addElementState(element, 1, 100);
             }

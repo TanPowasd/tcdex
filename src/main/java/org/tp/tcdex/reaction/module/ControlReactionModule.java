@@ -34,8 +34,12 @@ public class ControlReactionModule implements ElementReactionModule {
         LivingEntity target = context.getTarget();
         ElementReaction effective = context.getReaction();
         int duration = effective.getDuration();
-        target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, duration, 6, false, true));
-        target.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, duration, 3, false, true));
+        // 减速/虚弱强度：内置 CONTROL 反应（冻结/极致冰流等）依赖高强度定身语义，
+        // 以 6 为保底；intensity 可在此基础上继续增强（旧实现完全忽略 intensity，
+        // 见审计 #36）。
+        int slowAmp = Math.max(6, Math.round(effective.getIntensity()));
+        target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, duration, slowAmp, false, true));
+        target.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, duration, Math.max(3, slowAmp - 3), false, true));
 
         if (target instanceof Mob mob) {
             mob.getNavigation().stop();
@@ -47,23 +51,15 @@ public class ControlReactionModule implements ElementReactionModule {
         Element aura = effective.getAuraElement();
         Element trigger = effective.getTriggerElement();
 
-        boolean sinkstarVoid = (Elements.SINKSTAR.equals(aura) && Elements.VOID.equals(trigger))
-                || (Elements.VOID.equals(aura) && Elements.SINKSTAR.equals(trigger));
+        // 沉霜镇压（落星+冰影）：重力压制——跳不动（JUMP amplifier 为负）。
+        // 注意：sinkstarVoid（落星+虚空聚怪）与 voidMistflow（虚空+罡流致盲）
+        // 不在本模块——那两对注册为 SHIELD/DIFFUSION，效果实现在
+        // ShieldReactionModule / DiffusionReactionModule（审计 #19 清理了死分支）。
         boolean sinkstarStasis = (Elements.SINKSTAR.equals(aura) && Elements.STASIS.equals(trigger))
                 || (Elements.STASIS.equals(aura) && Elements.SINKSTAR.equals(trigger));
-        boolean voidMistflow = (Elements.VOID.equals(aura) && Elements.MISTFLOW.equals(trigger))
-                || (Elements.MISTFLOW.equals(aura) && Elements.VOID.equals(trigger));
-
-        if (sinkstarVoid && effective.getRadius() > 0) {
-            ReactionEffects.pullEntities(target, effective.getRadius(), effective.getIntensity());
-        }
 
         if (sinkstarStasis) {
             target.addEffect(new MobEffectInstance(MobEffects.JUMP, duration, -10, false, true));
-        }
-
-        if (voidMistflow) {
-            target.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, duration, 0, false, true));
         }
 
         ReactionEffects.spawnParticles(target, effective.getAuraElement().getParticle());

@@ -1,5 +1,6 @@
 package org.tp.tcdex.chain;
 
+import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.particles.ParticleTypes;
@@ -13,6 +14,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.slf4j.Logger;
 import org.tp.tcdex.affinity.AffinityResonanceManager;
 import org.tp.tcdex.api.ChainTriggerTime;
 import org.tp.tcdex.api.TcdexTools;
@@ -44,6 +46,8 @@ import java.util.UUID;
  * 并处理连携引爆、元素风暴、原命崩解、增益和衰减。</p>
  */
 public final class ChainManager {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     /** 连携链持续时间（tick），15 秒 */
     public static final int CHAIN_LIFETIME_TICKS = 300;
@@ -106,6 +110,10 @@ public final class ChainManager {
 
     /** 终结技最大发动距离（格）的平方 */
     private static final float FINISHER_MAX_REACH_SQR = 16.0f * 16.0f;
+
+    /** 引爆中心焦点目标最大距离（格）的平方：引爆半径只有 4 格，焦点在 16 格外
+     *  会抢走爆心导致身边敌人全无伤（审计 #17）。 */
+    private static final float DETONATE_FOCUS_MAX_REACH_SQR = 6.0f * 6.0f;
 
     /** 动作请求最小间隔（tick）：服务端节流，抵御客户端洪泛按键包 */
     private static final int ACTION_REQUEST_MIN_INTERVAL = 2;
@@ -215,9 +223,14 @@ public final class ChainManager {
             addGroupContribution(player, data);
         }
 
-        // 链变化时触发通用元素链反应
-        GenericChainReactionExecutor.trigger(player, distinctElements(data.getMainChain()),
-                ChainTriggerTime.CHAIN_CHANGE, target);
+        // 链变化时触发通用元素链反应（防御：通用链反应是附属可选扩展，单个反应异常
+        // 不应中断连携积累/攻击结算——异常一旦冒泡会让 LivingHurtEvent 处理失败、伤害被吞）
+        try {
+            GenericChainReactionExecutor.trigger(player, distinctElements(data.getMainChain()),
+                    ChainTriggerTime.CHAIN_CHANGE, target);
+        } catch (RuntimeException e) {
+            LOGGER.error("[连携] 链变化触发通用元素链反应异常", e);
+        }
     }
 
     /** 提取链上的不同元素（保持入链顺序） */
@@ -255,7 +268,10 @@ public final class ChainManager {
 
         Level level = player.level();
         long now = level.getGameTime();
-        LivingEntity centerEntity = resolveFocusTarget(player, data);
+        // 引爆中心：焦点目标仅在 6 格内才抢走爆心（引爆半径 4 格 + 加成），
+        // 否则以玩家自身为中心——旧实现复用终结技 16 格距离，焦点在 15 格外
+        // 会让爆炸在空地炸开（审计 #17）。
+        LivingEntity centerEntity = resolveFocusTarget(player, data, DETONATE_FOCUS_MAX_REACH_SQR);
         Vec3 center = centerEntity != null ? centerEntity.position() : player.position();
 
         // v2 风险回报：档位倍率 × 时机（链龄）倍率 × 融合倍率 × 升格倍率
@@ -278,7 +294,12 @@ public final class ChainManager {
         sendTierFeedback(player, payload.elementCount(), payload.upgraded());
         grantFusionResources(player, payload.elements());
         dispatchChainDetonate(player, payload.elements(), centerEntity);
-        GenericChainReactionExecutor.trigger(player, payload.elements(), ChainTriggerTime.DETONATE, centerEntity);
+        try {
+            GenericChainReactionExecutor.trigger(player, payload.elements(), ChainTriggerTime.DETONATE, centerEntity);
+        } catch (RuntimeException e) {
+            // 防御：引爆演出/资源已结算，单个链反应异常不应阻止清链与冷却
+            LOGGER.error("[连携] 引爆触发通用元素链反应异常", e);
+        }
 
         consumeChainResources(data, buffDuration, cooldown);
         return true;
@@ -355,7 +376,8 @@ public final class ChainManager {
     private static void applyChainPayload(Level level, Vec3 center, ChainPayload payload,
                                           float totalDamage, float radius, Player player) {
         if (payload.tier() >= 3) {
-            applyCataclysm(level, center, payload.elements(), totalDamage, payload.areaScale(), player);
+            applyCataclysm(level, center, payload.elements(), totalDamage, radius,
+                    payload.areaScale(), player);
             return;
         }
         applyDetonation(level, center, payload.elements(), radius, totalDamage, player);
@@ -442,7 +464,10 @@ public final class ChainManager {
         AABB box = new AABB(center, center).inflate(radius);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e.isAlive() && !(e instanceof Player))) {
-            float damage = Math.max(1.0f, totalDamage * dealtLightMultiplier(player, target));
+            // Math.max(1.0f, NaN) 返回 NaN（Math.max 对 NaN 不兜底），旧「下限 1」
+            // 是假保底——匠魂词条回调若返回 NaN/Infinity 会穿透造成静默失伤（审计 #25）。
+            float raw = totalDamage * dealtLightMultiplier(player, target);
+            float damage = Float.isFinite(raw) ? Math.max(1.0f, raw) : DETONATE_BASE_DAMAGE;
             target.hurt(elementSource(player, target, elements), damage);
             target.invulnerableTime = 0;
             for (Element element : elements) {
@@ -460,22 +485,31 @@ public final class ChainManager {
 
     /** 原命崩解：大范围全元素爆发 + 清除残响 + 生成原命裂隙 */
     private static void applyCataclysm(Level level, Vec3 center, List<Element> elements,
-                                       float totalDamage, float areaDurationScale, @Nullable Player player) {
-        AABB box = new AABB(center, center).inflate(CATACLYSM_RADIUS);
+                                       float totalDamage, float radius, float areaDurationScale,
+                                       @Nullable Player player) {
+        AABB box = new AABB(center, center).inflate(radius);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e.isAlive() && !(e instanceof Player))) {
-            // 崩解在总伤害之上再按元素数量加成（III 档的「全元素齐发」语义）
-            float damage = Math.max(elements.size(),
-                    (totalDamage + CATACLYSM_BASE_DAMAGE * elements.size())
-                            * dealtLightMultiplier(player, target));
+            // 崩解在总伤害之上再按元素数量加成（III 档的「全元素齐发」语义）；
+            // NaN 兜底同 applyDetonation（审计 #25）。
+            float raw = (totalDamage + CATACLYSM_BASE_DAMAGE * elements.size())
+                    * dealtLightMultiplier(player, target);
+            float damage = Float.isFinite(raw)
+                    ? Math.max(elements.size(), raw)
+                    : CATACLYSM_BASE_DAMAGE * elements.size();
             target.hurt(elementSource(player, target, elements), damage);
             target.invulnerableTime = 0;
             for (Element element : elements) {
                 IElementalEntity.of(target).addElementState(element, DIFFUSION_STACKS, DIFFUSION_DURATION);
             }
         }
-        ElementalEchoManager.clearNear(level, BlockPos.containing(center), CATACLYSM_RADIUS);
-        ChainAreaManager.spawnRift(level, center, elements, areaDurationScale, 1.0f);
+        ElementalEchoManager.clearNear(level, BlockPos.containing(center), radius);
+        // 裂隙半径与升格缩放保持一致：升格时 radius 已含 UPGRADED_RADIUS_BONUS，
+        // 半径比例按「升格半径 / 基础半径」折算给裂隙。
+        float baseRadius = CATACLYSM_RADIUS;
+        float riftScale = radius / Math.max(1.0f, baseRadius);
+        ChainAreaManager.spawnRift(level, center, elements, areaDurationScale,
+                Math.max(0.5f, Math.min(2.0f, riftScale)));
     }
 
     /** 光等差伤害修正（无玩家来源时为 1.0） */
@@ -488,10 +522,10 @@ public final class ChainManager {
                 LightLevelManager.getMonsterLightLevel(target));
     }
 
-    /** 连携伤害源：有玩家来源用首个链元素的元素伤害，否则退回魔法伤害 */
+    /** 连携伤害源：有玩家来源用首个链元素的<b>派生</b>元素伤害（不再触发新反应），否则退回魔法伤害 */
     private static DamageSource elementSource(@Nullable Player player, LivingEntity target, List<Element> elements) {
         return player != null && !elements.isEmpty()
-                ? ModDamageSources.element(player, elements.get(0))
+                ? ModDamageSources.derivedElement(player, elements.get(0))
                 : target.damageSources().magic();
     }
 
@@ -573,7 +607,9 @@ public final class ChainManager {
                 player.getBoundingBox().inflate(GROUP_SCAN_RADIUS),
                 e -> e != player && e.isAlive())) {
             for (Element element : IElementalEntity.of(living).getAllElementStates().keySet()) {
-                if (element != null) {
+                // 只统计仍有附着量的元素状态：旧实现把「duration 未到但 aura 已衰减为 0」
+                // 的残留状态也计入群体溢出，轻微高估群体连携（审计 #30）。
+                if (element != null && IElementalEntity.of(living).getAura(element) > 0) {
                     nearbyElements.add(element);
                 }
             }
@@ -673,11 +709,11 @@ public final class ChainManager {
         return switch (action) {
             case DETONATE -> tryDetonate(player);
             case FINISHER -> {
-                LivingEntity target = resolveFocusTarget(player, data);
+                LivingEntity target = resolveFocusTarget(player, data, FINISHER_MAX_REACH_SQR);
                 yield target != null && tryFinisher(player, target);
             }
             case SMART -> {
-                LivingEntity target = resolveFocusTarget(player, data);
+                LivingEntity target = resolveFocusTarget(player, data, FINISHER_MAX_REACH_SQR);
                 if (target != null && IElementalEntity.of(target).isBroken()) {
                     yield tryFinisher(player, target);
                 }
@@ -735,11 +771,19 @@ public final class ChainManager {
         // 终结后消耗破绽窗口
         grantFusionResources(player, payload.elements());
         dispatchChainFinisher(player, target, payload.elements());
-        GenericChainReactionExecutor.trigger(player, payload.elements(), ChainTriggerTime.FINISHER, target);
+        try {
+            GenericChainReactionExecutor.trigger(player, payload.elements(), ChainTriggerTime.FINISHER, target);
+        } catch (RuntimeException e) {
+            // 防御：终结资源已结算，单个链反应异常不应阻止破绽消耗与清链
+            LOGGER.error("[连携] 终结触发通用元素链反应异常", e);
+        }
         IElementalEntity.of(target).setBreakTicks(0);
         IElementalEntity.of(target).resetImbalance();
 
-        consumeChainResources(data, CHAIN_BUFF_DURATION, DETONATE_COOLDOWN);
+        // 终结后消耗破绽窗口（buff/cooldown 同样走匠魂修正，与引爆共享同一套词条）
+        int buffDuration = applyDetonateBuffModifiers(player, CHAIN_BUFF_DURATION);
+        int cooldown = applyDetonateCooldownModifiers(player, DETONATE_COOLDOWN);
+        consumeChainResources(data, buffDuration, cooldown);
         return true;
     }
 
@@ -757,10 +801,19 @@ public final class ChainManager {
         data.tickCooldown();
         data.tickBuff();
 
-        // v2：脱战自动溃散——长时间无元素行为则清空主链/焦点链（设计文档承诺行为）
+        // v2：脱战自动溃散——长时间无元素行为则清空主链/焦点链（设计文档承诺行为）。
+        // OUT_OF_COMBAT_CLEAR_TICKS <= 0 视为「关闭脱战溃散」（配置允许 0，
+        // 旧实现取 0 时判定恒真、攻击后下一 tick 就清链，连携系统整体失效，见审计 #16）。
+        // 旧存档无行为时间戳（ACTION_NEVER）时，把链视为「刚行动过」惰性初始化，
+        // 避免重登后首个 tick 整链被清空。
         long lastAction = data.getLastActionTime();
-        if (data.isChainActive()
-                && (lastAction == IPlayerChainData.ACTION_NEVER || now - lastAction > OUT_OF_COMBAT_CLEAR_TICKS)) {
+        if (data.isChainActive() && lastAction == IPlayerChainData.ACTION_NEVER) {
+            data.markAction(now);
+            lastAction = now;
+        }
+        if (OUT_OF_COMBAT_CLEAR_TICKS > 0
+                && data.isChainActive()
+                && now - lastAction > OUT_OF_COMBAT_CLEAR_TICKS) {
             data.clearMainChain();
             data.clearFocusChain();
         }
@@ -822,12 +875,16 @@ public final class ChainManager {
     /**
      * 解析当前焦点目标（供智能键/终结键与引爆中心使用）。
      *
-     * <p>校验四项：存活、未移除、在终结技发动距离内、<b>UUID 与记录一致</b>。
+     * <p>校验四项：存活、未移除、在指定距离内、<b>UUID 与记录一致</b>。
      * 最后一项不可省：Minecraft 会复用实体 id，玩家死亡/目标死亡后陈旧 id
      * 可能解析到一个毫不相关的新生怪物并对其发动终结技。</p>
+     *
+     * @param maxReachSqr 最大距离的平方（终结用 {@link #FINISHER_MAX_REACH_SQR}，
+     *                    引爆用 {@link #DETONATE_FOCUS_MAX_REACH_SQR}）
      */
     @Nullable
-    private static LivingEntity resolveFocusTarget(Player player, @Nullable IPlayerChainData data) {
+    private static LivingEntity resolveFocusTarget(Player player, @Nullable IPlayerChainData data,
+                                                   float maxReachSqr) {
         if (data == null || data.getFocusTargetEntityId() == IPlayerChainData.NO_FOCUS) {
             return null;
         }
@@ -841,6 +898,6 @@ public final class ChainManager {
         if (!living.isAlive() || living.isRemoved() || living instanceof Player) {
             return null;
         }
-        return living.distanceToSqr(player) <= FINISHER_MAX_REACH_SQR ? living : null;
+        return living.distanceToSqr(player) <= maxReachSqr ? living : null;
     }
 }

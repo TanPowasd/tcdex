@@ -227,11 +227,13 @@ public final class ElementalEchoManager {
         AABB box = new AABB(echo.pos).inflate(EXPLODE_RADIUS);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e != attacker && e.isAlive() && !(e instanceof Player))) {
-            // 无归属残响（环境触发）退回魔法伤害，避免 null 攻击者导致的伤害源构造失败
+            // 无归属残响（环境触发）退回魔法伤害，避免 null 攻击者导致的伤害源构造失败；
+            // 有归属时用派生元素伤害——残响引爆是元素系统派生伤害，不应再次触发元素反应。
             target.hurt(attacker != null
-                            ? ModDamageSources.element(attacker, echo.element)
+                            ? ModDamageSources.derivedElement(attacker, echo.element)
                             : target.damageSources().magic(),
                     ECHO_DAMAGE);
+            target.invulnerableTime = 0;
         }
     }
 }

@@ -138,16 +138,20 @@ public final class ElementReactionEngine {
             if (aura == null || aura.equals(trigger) || entry.getValue().aura <= 0) {
                 continue;
             }
-            ElementReaction reaction = ElementReactionRegistry.find(aura, trigger);
-            if (reaction == null && mistflow) {
+            // 同键多候选（三元 + 二元回落）全部加入，由 executeReaction 的
+            // 催化剂校验决定哪条真正触发——催化剂不足时三元失败，自然回落到二元。
+            List<ElementReaction> reactions = ElementReactionRegistry.findAll(aura, trigger);
+            if (reactions.isEmpty() && mistflow) {
                 // 岚流扩散兜底：任何未显式定义扩散反应的元素也能被岚流扩散出去
-                reaction = new ElementReaction(
+                reactions = List.of(new ElementReaction(
                         aura, Elements.MISTFLOW, null, ReactionType.DIFFUSION,
                         DEFAULT_DIFFUSION_COST, DEFAULT_DIFFUSION_COOLDOWN, 0,
-                        DEFAULT_DIFFUSION_RADIUS, 0.0f, 0.0f, null, 0, 0);
+                        DEFAULT_DIFFUSION_RADIUS, 0.0f, 0.0f, null, 0, 0));
             }
-            if (reaction != null) {
-                candidates.add(new ReactionCandidate(aura, reaction));
+            for (ElementReaction reaction : reactions) {
+                if (reaction != null) {
+                    candidates.add(new ReactionCandidate(aura, reaction));
+                }
             }
         }
         return candidates;
@@ -189,6 +193,14 @@ public final class ElementReactionEngine {
 
         // ① 外部数值管线（匠魂词条 / 武器催化 / 元素精通 / 元素共鸣）
         ElementReaction effective = ReactionScalar.external(source, reaction).apply(reaction);
+        // NaN 守卫：第三方词条回调可能返回 NaN，Math.max 对 NaN 不兜底——
+        // NaN auraCost 会绕过附着校验并把目标附着量污染成 NaN（审计 #32）。
+        if (!Float.isFinite(effective.getAuraCost())
+                || !Float.isFinite(effective.getDamage())
+                || !Float.isFinite(effective.getRadius())
+                || !Float.isFinite(effective.getIntensity())) {
+            return false;
+        }
 
         // ② 增强触发条件
         if (auraStatus.aura < effective.getMinAura()) {
@@ -237,13 +249,28 @@ public final class ElementReactionEngine {
             }
         }
 
+        // ⑥b 触发元素消耗（consumeTrigger）同样先校验：目标身上若没有 trigger 附着
+        // （或不足），旧实现静默只扣现有量甚至扣 0，反应照样按「双向对消已完成」
+        // 结算（审计 #23）。先校验、失败即不触发，保证「消耗触发元素」是真实约束。
+        float triggerCost = effective.isConsumeTrigger()
+                ? Math.max(0.1f, effective.getAuraCost() * 0.5f)
+                : 0.0f;
+        if (triggerCost > 0) {
+            ElementStatus triggerStatus = data.getAllElementStates().get(trigger);
+            if (triggerStatus == null || triggerStatus.aura < triggerCost) {
+                return false;
+            }
+        }
+
         // ⑦ 主附着消耗
         if (auraStatus.aura < effective.getAuraCost()) {
             return false;
         }
+        // 催化剂只消耗附着，不标记冷却——markReaction 是双向写入，若在此对
+        // (catalyst, trigger) 标记会污染无关元素对的冷却（如月结晶锁住虚空结晶）。
+        // 冷却只记录主反应对 (aura, trigger)。
         for (Element catalyst : catalysts) {
             data.consumeAura(catalyst, catalystCost);
-            data.markReaction(catalyst, trigger, now);
         }
         float consumed = data.consumeAura(aura, effective.getAuraCost());
         if (consumed <= 0) {
@@ -253,7 +280,7 @@ public final class ElementReactionEngine {
 
         // 部分反应要求同时消耗触发元素附着（如双向对消）
         if (effective.isConsumeTrigger()) {
-            data.consumeAura(trigger, Math.max(0.1f, effective.getAuraCost() * 0.5f));
+            data.consumeAura(trigger, triggerCost);
         }
 
         // ⑧ 模块效果
@@ -347,18 +374,29 @@ public final class ElementReactionEngine {
             auraCost *= ElementalMasteryManager.getAuraCostMultiplier(player);
             duration *= ElementalMasteryManager.getDurationMultiplier(player);
             radius += ElementalMasteryManager.getRadiusBonus(player);
-            damage *= ElementalMasteryManager.getDamageMultiplier(player);
+            // 伤害倍率只作用于伤害型模块：VITALITY 把 damage 字段当治疗量，
+            // 若也乘伤害倍率会导致元素精通「伤害加成」放大治疗（审计 #37 语义混用）。
+            if (isDamageScaled(base.getType())) {
+                damage *= ElementalMasteryManager.getDamageMultiplier(player);
+            }
             cooldown = Math.round(cooldown * ElementalMasteryManager.getCooldownMultiplier(player));
 
             // 元素共鸣 + 元素精通树
-            damage *= AffinityResonanceManager.getReactionDamageMultiplier(player)
-                    * ElementMasteryManager.getReactionDamageMultiplier(player,
-                            base.getAuraElement(), base.getTriggerElement());
+            if (isDamageScaled(base.getType())) {
+                damage *= AffinityResonanceManager.getReactionDamageMultiplier(player)
+                        * ElementMasteryManager.getReactionDamageMultiplier(player,
+                                base.getAuraElement(), base.getTriggerElement());
+            }
             duration *= AffinityResonanceManager.getStatusDurationMultiplier(player)
                     * ElementMasteryManager.getStatusDurationMultiplier(player, base.getAuraElement())
                     * ElementMasteryManager.getStatusDurationMultiplier(player, base.getTriggerElement());
 
             return new ReactionScalar(damage, Math.round(duration), radius, intensity, auraCost, cooldown);
+        }
+
+        /** 伤害字段按「伤害」语义缩放的反应类型（VITALITY 的 damage = 治疗量，不缩放） */
+        private static boolean isDamageScaled(ReactionType type) {
+            return type == ReactionType.DAMAGE || type == ReactionType.LEECH || type == ReactionType.NOVA;
         }
 
         /** 模块自带的数值调整 */
@@ -411,7 +449,10 @@ public final class ElementReactionEngine {
         if (target.level().isClientSide || element == null) {
             return;
         }
-        Component symbol = Component.literal(elementGlyph(element))
+        // 把 translatable 组件本身发给客户端，让客户端按自己的语言解析——
+        // 旧实现服务端 getString() 定死字形（专用服务器恒 en_us），中文客户端
+        // 连服务器时反应符号显示英文首字母（审计 #21）。
+        Component symbol = Component.translatable("modifier.tcdex.elemental.element." + element.getId())
                 .withStyle(style -> style.withColor(TextColor.fromRgb(element.getColor())));
         PacketHandler.CHANNEL.send(PacketDistributor.NEAR.with(() ->
                         new PacketDistributor.TargetPoint(
@@ -419,16 +460,6 @@ public final class ElementReactionEngine {
                                 64 * 64, target.level().dimension())),
                 new WorldFloatingTextPacket(target.level().dimension(),
                         target.getX(), target.getY() + 1.3, target.getZ(), symbol));
-    }
-
-    /** 元素显示字形：优先取本地化名首字，回退到元素 id 首字母大写 */
-    private static String elementGlyph(Element element) {
-        String localized = Component.translatable("modifier.tcdex.elemental.element." + element.getId()).getString();
-        if (localized != null && !localized.isEmpty() && !localized.contains(".")) {
-            return localized.substring(0, 1);
-        }
-        String id = element.getId();
-        return id.isEmpty() ? "?" : id.substring(0, 1).toUpperCase(Locale.ROOT);
     }
 
     /** 反应触发时向相关玩家输出调试信息 */

@@ -184,7 +184,9 @@ public final class ChainTimelineHud {
                 int width = Math.max(4, Math.round(TIMELINE_WIDTH * share));
                 int rgb = flashBlend(entry.element(), nowMs);
                 long age = Math.max(0L, nowGameTime - entry.lastUsedTime());
-                float lifeFrac = Math.max(0.0f, 1.0f - age / (float) org.tp.tcdex.chain.ChainManager.CHAIN_LIFETIME_TICKS);
+                // 时间轴寿命用「实际清空时机」：整链会在脱战 OUT_OF_COMBAT_CLEAR_TICKS
+                // 时被清空，比单条目 300 tick 更短时 HUD 应反映真实剩余（审计 #29）。
+                float lifeFrac = Math.max(0.0f, 1.0f - age / (float) effectiveLifetime());
                 int alpha = (int) ((70 + 160 * lifeFrac) * alphaScale);
                 g.fill(x, baseY, x + width - 1, baseY + TIMELINE_HEIGHT, (alpha << 24) | rgb);
                 // 块内元素符号（宽度足够才画，色盲/弱光环境可读）
@@ -218,7 +220,7 @@ public final class ChainTimelineHud {
                 float share = entry.contribution() / focusTotal;
                 int width = Math.max(4, Math.round(TIMELINE_WIDTH * share));
                 long age = Math.max(0L, nowGameTime - entry.lastUsedTime());
-                float lifeFrac = Math.max(0.0f, 1.0f - age / (float) org.tp.tcdex.chain.ChainManager.CHAIN_LIFETIME_TICKS);
+                float lifeFrac = Math.max(0.0f, 1.0f - age / (float) effectiveLifetime());
                 int alpha = (int) ((45 + 110 * lifeFrac) * alphaScale);
                 g.fill(fx, baseY + 9, fx + width - 1, baseY + 9 + FOCUS_HEIGHT,
                         (alpha << 24) | flashBlend(entry.element(), nowMs));
@@ -325,6 +327,20 @@ public final class ChainTimelineHud {
     private static MomentumPhase momentumPhase(int ordinal) {
         MomentumPhase[] values = MomentumPhase.values();
         return ordinal >= 0 && ordinal < values.length ? values[ordinal] : MomentumPhase.GROWTH;
+    }
+
+    /**
+     * 时间轴有效寿命：整链会在脱战 {@code OUT_OF_COMBAT_CLEAR_TICKS} 时被清空，
+     * 若该值小于单条目寿命 {@code CHAIN_LIFETIME_TICKS}，HUD 按实际清空时机显示
+     * （审计 #29：旧实现恒按 300 tick 画剩余，玩家以为还有 5 秒链却提前消失）。
+     * 脱战清空被配置为 0（关闭）时回退到单条目寿命。
+     */
+    private static float effectiveLifetime() {
+        int outOfCombat = org.tp.tcdex.chain.ChainManager.OUT_OF_COMBAT_CLEAR_TICKS;
+        if (outOfCombat <= 0) {
+            return org.tp.tcdex.chain.ChainManager.CHAIN_LIFETIME_TICKS;
+        }
+        return Math.min(org.tp.tcdex.chain.ChainManager.CHAIN_LIFETIME_TICKS, outOfCombat);
     }
 
     /** 脉冲透明度（0–255） */

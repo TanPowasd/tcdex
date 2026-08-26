@@ -86,6 +86,13 @@ public final class ChainComboEffects {
             if (multiApplied >= maxMulti) {
                 break;
             }
+            if (multiApplied == 0) {
+                // 首个命中的多元素组合 → 组合名浮动在引爆位置（旧实现从不发送，
+                // 14 个四元组合名全部是死字段，见审计 #14）
+                sendComboName(level, center, effect.nameCn(),
+                        effect.elements().isEmpty() ? 0xFFFFFFFF
+                                : effect.elements().get(0).getColor());
+            }
             multiApplied++;
             List<Element> comboElements = effect.elements();
             applyEffect(level, center, player, effect.type(),
