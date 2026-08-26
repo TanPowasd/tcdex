@@ -300,6 +300,15 @@
   （此前脚本未覆盖，删掉守卫不会报警）。
 - 编译 + 回归全绿（新断言全部 PASS）。
 
+## 🔍 第 21 遍逻辑检查（2026-08，第二十二轮，客户端/服务端分离）
+
+**未发现新 bug。** 确认：
+- chain/reaction 包无 `client`/`hud` 包导入（服务端无客户端类引用）。
+- TranscendenceEvents 两个事件都有 isClientSide 守卫；ElementBurstRegistry 无客户端引用，
+  调用链（ElementBurstActivatePacket → tryActivateBurst[守卫] → execute）服务端安全。
+- ElementalEchoManager.tick / TcdexWorldStateEvents 事件均为服务端路径，守卫完整。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
