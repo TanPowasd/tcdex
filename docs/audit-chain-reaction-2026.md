@@ -438,6 +438,18 @@
   （派生伤害）与派生体系一致。
 - 编译 + 回归全绿。
 
+## 🔍 第 34 遍逻辑检查（2026-08，第三十五轮，本地化 + import 清理）
+
+**未发现新 bug —— 循环结束（目标：未发现新 bug 则结束）。**
+- `modifier.tcdex.elemental.element.<id>` 翻译 key：src/generated 的 zh_cn/en_us 全部 10 个
+  元素齐备（datagen 完整），sendReactionSymbol/HUD 的 translatable 组件都能正确解析。
+- ElementReactionEngine 27 个 import 全部使用，无未用 import。
+- 编译 + 回归全绿。
+
+**循环总结**：34 遍检查，发现并修复 6 个 bug + 5 处保护（回归断言×3 批、配置注释、
+javadoc），全部提交；连续多遍无 bug 后按目标结束。用户调试文件 ElementalDamageEvents.java
+从未被触碰。
+
 ---
 
 ## 🔴 高严重度
