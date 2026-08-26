@@ -176,6 +176,12 @@ def check_damage_semantics() -> None:
         check(f"纯粹伤害在 {tag} tag 中",
               path.is_file() and "tcdex:pure" in path.read_text(encoding="utf-8", errors="ignore"))
 
+    # III 档崩解范围必须保底 CATACLYSM_RADIUS：若直接用玩家 radius（引爆半径 4+加成）
+    # 会让 6 元素崩解范围缩水到 4-6 格（第 11 遍逻辑检查修复的回归）
+    chain = read("chain/ChainManager.java")
+    check("崩解范围保底基础半径",
+          "effectiveRadius = Math.max(CATACLYSM_RADIUS, radius)" in chain)
+
 
 def check_reaction_engine() -> None:
     """反应引擎的关键不变量。"""
@@ -198,6 +204,17 @@ def check_reaction_engine() -> None:
     check("反向反应保留全部增强字段",
           "reverseOf(" in registry and "reaction.getMinAura()" in registry
           and "reaction.isRequirePlayerSource()" in registry)
+    # consumeTrigger 语义是「消耗」而非「要求」：硬校验会让雷月汲取（trigger 为
+    # 攻击元素，目标身上通常无附着）永远无法触发（第 2 遍逻辑检查修复的回归）
+    check("consumeTrigger 尽力消耗不硬校验",
+          "triggerCost = effective.isConsumeTrigger()" in engine
+          and "isConsumeTrigger()" in engine
+          and "triggerStatus == null || triggerStatus.aura < triggerCost) {" not in engine)
+    # CHAIN_CHANGE 触发节流：triggerReactions: true 配置下无节流会形成
+    # 攻击→CHAIN_CHANGE→反应→上报→再CHAIN_CHANGE 的无深度计数回路（第 5 遍修复）
+    chain = read("chain/ChainManager.java")
+    check("CHAIN_CHANGE 触发有节流",
+          "CHAIN_CHANGE_THROTTLE" in chain and "last != now" in chain)
 
 
 def check_state_persistence() -> None:
@@ -227,6 +244,12 @@ def check_state_persistence() -> None:
     # 充能效率累加基于基础值，否则圣遗物加成会被永久烙进基础值
     check("充能效率累加基于基础值",
           "getBaseRechargeEfficiency(player) + amount" in read("energy/ElementEnergyManager.java"))
+    # lastActionRequestTime（服务端按键节流）必须纳入 NBT 往返，否则重登后
+    # 节流时间戳丢失、首个按键包放行（第 15 遍逻辑检查修复）
+    check("按键节流时间戳纳入 NBT 往返",
+          "KEY_LAST_ACTION_REQUEST" in chain_cap
+          and "getLastActionRequestTime()" in chain_cap
+          and "setLastActionRequestTime" in chain_cap)
 
 
 def check_networking() -> None:
@@ -367,6 +390,13 @@ def check_config_and_data() -> None:
     # 引爆伤害不得再被元素数量除（与档位倍率设计意图相反）
     check("引爆伤害不再被元素数量除",
           "totalDamage / elements.size()" not in code("chain/ChainManager.java"))
+    # 多元素组合 findFor 必须确定性排序：旧实现返回 HashMap 哈希序，调用方只取前 N
+    # 导致「同一条链触发哪个组合」随机（第 1 遍逻辑检查修复）
+    multi = read("chain/MultiComboEffectRegistry.java")
+    check("多元素组合确定性排序",
+          "elements().size()).reversed()" in multi
+          and "Comparator.comparing(MultiComboEffect::damage).reversed()" in multi
+          and "thenComparing(e -> key(e.elements()))" in multi)
     # 扫描节流时间戳必须是 long（int 在约 24.8 天后溢出使节流失效）
     check("群体扫描节流时间为 long",
           "long getNextGroupScanTime()" in read("chain/IPlayerChainData.java"))
