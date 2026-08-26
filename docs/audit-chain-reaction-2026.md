@@ -162,6 +162,20 @@
   不崩服不污染）——边缘场景，记录不修。
 - 编译 + 回归全绿。
 
+## 🔍 第 9 遍逻辑检查（2026-08，第十轮，API 契约）
+
+**未发现新 bug。** 确认：
+- `TcdexReactionAPI`：registerReaction 用 reverseFor 构建反向模块（避开 find 催化剂优先）、
+  unregisterReaction 的反向清理、findReaction 返回最优候选、triggerReaction 直接执行
+  指定反应——全部语义一致。
+- `ReactionModuleRegistry`：ensure 有 type 去重（重复注册不堆积）；getOrCreate 按 type
+  匹配；`Map.of()` 缺省 .get 安全。
+- 词条修正边界：cooldown/buffDuration 被 setDetonateCooldown/setChainBuffTicks 的
+  Math.max(0) 钳制，负值安全。
+- 已知边缘（记录不修）：unregister 反向方向同时有三元时模块可能残留（无害）、
+  registerReactionModule 重复调用模块堆积（首条生效，仅内存）。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
