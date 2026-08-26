@@ -247,6 +247,17 @@
   （既有设计）。
 - 编译 + 回归全绿。
 
+## 🔍 第 16 遍逻辑检查（2026-08，第十七轮，NBT 修复复查 + 全 Capability 审计）
+
+**未发现新 bug。** 确认：
+- NBT 修复复查：serializeNBT 无条件写 KEY_LAST_ACTION_REQUEST（含 ACTION_NEVER=-1），
+  deserializeNBT 读回后 handleAction 节流判定 `last != ACTION_NEVER` 正确放行（与
+  「从未请求」语义一致）。
+- 全库 3 个 Capability 审计：PlayerChainCapability（已修）、PlayerAffinityCapability
+  （primary/secondary 往返完整）、PlayerReactionModifiersCapability（禁用列表读回
+  removeModifier 语义正确）——无同类遗漏。
+- 编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
