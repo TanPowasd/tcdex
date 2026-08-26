@@ -372,6 +372,17 @@
 全部 PASS——将来任何一项被回退，回归脚本立即报警。
 - 编译 + 回归全绿。
 
+## 🔍 第 28 遍逻辑检查（2026-08，第二十九轮，断言精确性核对）
+
+**未发现新 bug。** 逐项核对第 27 遍新增的 5 个断言与实现精确匹配：
+- 崩解范围：`effectiveRadius = Math.max(CATACLYSM_RADIUS, radius)` 在 ChainManager:519 ✅
+- CHAIN_CHANGE 节流：`CHAIN_CHANGE_THROTTLE` + `last != now`（:252）✅
+- consumeTrigger：`triggerCost = effective.isConsumeTrigger()`（:258），且旧硬校验模式
+  `triggerStatus == null || ...` 已不存在 ✅
+- NBT 往返：KEY_LAST_ACTION_REQUEST 三处（定义/写/读）+ getter/setter 全部存在 ✅
+- MultiCombo 排序：三处断言字符串（:94-96）全部存在 ✅
+无过宽（漏报）或过窄（误报）风险；编译 + 回归全绿。
+
 ---
 
 ## 🔴 高严重度
