@@ -123,5 +123,7 @@
   "modifier.tcdex.elemental.element.tide": "Water",
   "item.tcdex.light_orb": "Light Orb",
   "modifier.tcdex.elemental.element.moon": "Moon",
-  "death.attack.tcdex.moon": "%1$s was eclipsed by the Moon"
+  "death.attack.tcdex.moon": "%1$s was eclipsed by the Moon",
+  "reaction.tcdex.genshin_amplify.vaporize": "Amplify · Vaporize",
+  "reaction.tcdex.genshin_amplify.melt": "Amplify · Melt"
 }

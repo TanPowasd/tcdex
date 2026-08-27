@@ -57,6 +57,8 @@ public class ModLanguageProvider extends LanguageProvider {
         add("modifier.tcdex.elemental.description", "Grants a random element (Solar/Arc/Void/Stasis/Strand/Sinkstar/Mistflow) when applied, locked forever. Attacks convert to elemental damage and trigger keywords: Solar burns over time and ignites at max stacks; Stasis slows, freezes and shatters for bonus damage; Void explodes and weakens on hit, heals on kill; Arc chains lightning and blinds, buffs on kill; Strand weakens enemy damage, suspends at max stacks, grants armor on kill.");
         add("modifier.tcdex.elemental.element.solar", "Solar");
         add("modifier.tcdex.elemental.element.arc", "Arc");
+        add("reaction.tcdex.genshin_amplify.vaporize", "Amplify · Vaporize");
+        add("reaction.tcdex.genshin_amplify.melt", "Amplify · Melt");
         add("modifier.tcdex.elemental.element.kinetic", "Kinetic");
         add("modifier.tcdex.elemental.element.void", "Void");
         add("modifier.tcdex.elemental.element.stasis", "Stasis");
@@ -210,6 +212,8 @@ public class ModLanguageProvider extends LanguageProvider {
         add("modifier.tcdex.elemental.element.stasis", "冰影");
         add("modifier.tcdex.elemental.element.strand", "缚丝");
         add("modifier.tcdex.elemental.element.moon", "月");
+        add("reaction.tcdex.genshin_amplify.vaporize", "增幅·蒸发");
+        add("reaction.tcdex.genshin_amplify.melt", "增幅·融化");
         add("modifier.tcdex.elemental.element.prism", "棱镜");
         add("modifier.tcdex.elemental.element.sinkstar", "落星");
         add("modifier.tcdex.elemental.element.mistflow", "罡流");

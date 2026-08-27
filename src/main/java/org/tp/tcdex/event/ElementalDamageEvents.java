@@ -26,6 +26,7 @@ import org.tp.tcdex.element.ElementManager;
 import org.tp.tcdex.element.Elements;
 import org.tp.tcdex.shield.ShieldPipeline;
 import org.tp.tcdex.transcendence.TranscendenceManager;
+import org.tp.tcdex.reaction.GenshinAmplify;
 import org.tp.tcdex.weapon.PlayerAttackElement;
 
 import javax.annotation.Nullable;
@@ -132,6 +133,10 @@ public class ElementalDamageEvents {
             amount = dispatchElementalDamage(toolStack, element, amount);
             // 圣遗物元素伤害加成
             amount *= 1.0f + ArtifactManager.getTotalElementDamageBonus(player);
+
+            // 原神式增幅反应（共存式）：目标主附着满足方向对阈值时放大本次攻击并消耗部分附着；
+            // 残留附着仍供同名 DAMAGE 反应触发。位置必须在最终金额前——否则增幅只影响后续 stat 不影响本击。
+            amount *= GenshinAmplify.tryAmplify(target, element, player);
             // 五项之力：命中施加本次 roll 到的元素状态（走 ELEMENTAL_STATE_APPLY hook）
             if (attack.fiveForces() && toolStack != null && TcdexTools.isAvailable()) {
                 TcdexTools.bridge().applyFiveForcesHitState(toolStack, player, target, element);

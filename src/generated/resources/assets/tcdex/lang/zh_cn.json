@@ -123,5 +123,7 @@
   "modifier.tcdex.elemental.element.tide": "水",
   "item.tcdex.light_orb": "光能微粒",
   "modifier.tcdex.elemental.element.moon": "月",
-  "death.attack.tcdex.moon": "%1$s 被月蚀吞噬"
+  "death.attack.tcdex.moon": "%1$s 被月蚀吞噬",
+  "reaction.tcdex.genshin_amplify.vaporize": "增幅·蒸发",
+  "reaction.tcdex.genshin_amplify.melt": "增幅·融化"
 }

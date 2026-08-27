@@ -182,6 +182,14 @@ def check_damage_semantics() -> None:
     check("崩解范围保底基础半径",
           "effectiveRadius = Math.max(CATACLYSM_RADIUS, radius)" in chain)
 
+    # 原神式增幅：只允许乘算普攻结算链中的当前伤害，绝不能自建伤害源重发 hurt——
+    # 一手伤害会立即再触发反应表项，把目标附着连锁清空，增幅反而让反应系统失效
+    amplify = read("reaction/GenshinAmplify.java")
+    check("增幅规则存在且不重发伤害",
+          "tryAmplify(" in amplify and ".hurt(" not in amplify)
+    check("增幅挂载于普攻结算链",
+          "GenshinAmplify.tryAmplify" in read("event/ElementalDamageEvents.java"))
+
 
 def check_reaction_engine() -> None:
     """反应引擎的关键不变量。"""
