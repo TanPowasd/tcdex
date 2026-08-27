@@ -78,6 +78,15 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     /** 冻结持续时间（tick） */
     @Unique
     private static final int TCDEX_FREEZE_TICKS = 60;
+    /** 冻结递增衰减：每层冻结疲劳缩短的窗口 tick（原神模型——连续冻结越来越短） */
+    @Unique
+    private static final int TCDEX_FREEZE_FATIGUE_STEP = 12;
+    /** 冻结疲劳下限（防归零后连控完全无效） */
+    @Unique
+    private static final int TCDEX_FREEZE_MIN_TICKS = 15;
+    /** 脱冻后每累计该 tick 数回落一层冻结疲劳 */
+    @Unique
+    private static final int TCDEX_THAW_RECOVERY_TICKS = 200;
     /** 冻结用的减速强度（极高 amplifier = 完全定住） */
     @Unique
     private static final int TCDEX_FREEZE_AMPLIFIER = 250;
@@ -134,6 +143,14 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
     /** 冻结窗口剩余 tick（>0 = 冻结中，避免每 tick 重复施加效果） */
     @Unique
     private int tcdex$frozenTicks;
+
+    /** 冻结递增衰减：已累积的疲劳档数（每次入冻 +1，脱冻缓慢回落） */
+    @Unique
+    private int tcdex$freezeFatigue;
+
+    /** 冻结递增衰减：脱冻后的恢复计数 */
+    @Unique
+    private int tcdex$thawRecovery;
 
     /** 破绽/失衡：当前失衡值（0~100） */
     @Unique
@@ -637,6 +654,11 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
         }
         if (tcdex$frozenTicks > 0) {
             tcdex$frozenTicks--;
+            tcdex$thawRecovery = 0;
+        } else if (tcdex$freezeFatigue > 0 && ++tcdex$thawRecovery >= TCDEX_THAW_RECOVERY_TICKS) {
+            // 脱冻缓释：未处于冻结状态时每 10 秒回退一层疲劳，冻结窗口向基础值恢复
+            tcdex$thawRecovery = 0;
+            tcdex$freezeFatigue--;
         }
 
         Iterator<Map.Entry<Element, ElementStatus>> iterator = tcdex$elementStates.entrySet().iterator();
@@ -793,14 +815,17 @@ public abstract class LivingEntityElementalMixin implements IElementalEntity {
         }
     }
 
-    /** 冰影：≥50 缓慢 I / ≥75 缓慢 II；满 100 进入冻结窗口（一次性施加，不每 tick 重复） */
+    /** 冰影：≥50 缓慢 I / ≥75 缓慢 II；满 100 进入冻结窗口（一次性施加；连续冻结因疲劳逐次缩短，脱冻缓释） */
     @Unique
     private void tcdex$applyStasis(LivingEntity self, ElementStatus status) {
         if (status.stacks >= ElementStatus.MAX_STACKS) {
             if (tcdex$frozenTicks <= 0) {
-                tcdex$frozenTicks = TCDEX_FREEZE_TICKS;
+                int freezeDuration = Math.max(TCDEX_FREEZE_MIN_TICKS,
+                        TCDEX_FREEZE_TICKS - TCDEX_FREEZE_FATIGUE_STEP * tcdex$freezeFatigue);
+                tcdex$freezeFatigue++;
+                tcdex$frozenTicks = freezeDuration;
                 self.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN,
-                        TCDEX_FREEZE_TICKS, TCDEX_FREEZE_AMPLIFIER, false, true));
+                        freezeDuration, TCDEX_FREEZE_AMPLIFIER, false, true));
                 if (TcdexDebug.isElementalEnabled()) {
                     LOGGER.info("[元素调试] {} 冻结!", self.getDisplayName().getString());
                 }

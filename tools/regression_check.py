@@ -190,6 +190,10 @@ def check_damage_semantics() -> None:
     check("增幅挂载于普攻结算链",
           "GenshinAmplify.tryAmplify" in read("event/ElementalDamageEvents.java"))
 
+    # 冻结递增衰减：连续冻结必须逐次缩短且脱冻缓释——否则冰影满层流可无限定身目标
+    check("冻结存在递增衰减",
+          "TCDEX_FREEZE_FATIGUE_STEP" in mixin and "tcdex$freezeFatigue" in mixin)
+
 
 def check_reaction_engine() -> None:
     """反应引擎的关键不变量。"""
