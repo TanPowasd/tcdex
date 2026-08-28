@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "mimosa-hook-status/v1",
+  "recordedAt": "2026-08-26T14:48:11.157Z",
+  "sessionId": "sess_fd665b34-404d-40fd-a9ba-e71f008e1e5c",
+  "event": "PostToolUse",
+  "toolName": "Edit",
+  "file": "src/main/java/org/tp/tcdex/event/ElementalDamageEvents.java",
+  "outcome": "clear",
+  "coverage": "complete",
+  "findingCount": 0,
+  "durationMs": 7,
+  "hostState": "hook_complete",
+  "reportHint": ".mimosa/reports/"
+}
