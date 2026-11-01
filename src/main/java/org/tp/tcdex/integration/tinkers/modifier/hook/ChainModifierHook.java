@@ -1,106 +1,100 @@
 package org.tp.tcdex.integration.tinkers.modifier.hook;
 
 import net.minecraft.world.entity.LivingEntity;
-import org.tp.tcdex.chain.ElementActionType;
-import org.tp.tcdex.element.Element;
+import org.tp.tcdex.api.chain.ChordDescriptor;
+import org.tp.tcdex.api.chain.ElementActionType;
+import org.tp.tcdex.api.element.Element;
 import slimeknights.tconstruct.library.modifiers.ModifierEntry;
 import slimeknights.tconstruct.library.tools.nbt.IToolStackView;
 
 import javax.annotation.Nullable;
 import java.util.Collection;
-import java.util.List;
 
 /**
- * 原命连携 Hook：匠魂工具/护甲上的词条可以调整连携积累、引爆、终结技效果。
+ * 原命连携 v3 Hook：词条调整协奏值获取、和弦技能参数、终章余韵时长及命定终结技回调。
  */
 public interface ChainModifierHook {
 
-    /** 调整元素行为贡献给连携链的权重 */
-    default float modifyChainContribution(IToolStackView tool, ModifierEntry modifier,
-                                          Element element, ElementActionType actionType, float contribution) {
-        return contribution;
+    default float modifyConcertoGain(IToolStackView tool, ModifierEntry modifier,
+                                     Element element, ElementActionType actionType, float concerto) {
+        return concerto;
     }
 
-    /** 调整连携引爆伤害 */
-    default float modifyDetonateDamage(IToolStackView tool, ModifierEntry modifier, float damage) {
+    default float modifyChordDamage(IToolStackView tool, ModifierEntry modifier,
+                                    ChordDescriptor chord, float damage) {
         return damage;
     }
 
-    /** 调整连携引爆半径 */
-    default float modifyDetonateRadius(IToolStackView tool, ModifierEntry modifier, float radius) {
+    default float modifyChordRadius(IToolStackView tool, ModifierEntry modifier,
+                                    ChordDescriptor chord, float radius) {
         return radius;
     }
 
-    /** 调整连携引爆冷却 */
-    default int modifyDetonateCooldown(IToolStackView tool, ModifierEntry modifier, int cooldown) {
+    default int modifyChordCooldown(IToolStackView tool, ModifierEntry modifier, int cooldown) {
         return cooldown;
     }
 
-    /** 调整连携增益持续 */
-    default int modifyDetonateBuffDuration(IToolStackView tool, ModifierEntry modifier, int duration) {
+    default int modifyFinaleBuffDuration(IToolStackView tool, ModifierEntry modifier, int duration) {
         return duration;
     }
 
-    /** 调整终结技伤害 */
     default float modifyFinisherDamage(IToolStackView tool, ModifierEntry modifier, float damage) {
         return damage;
     }
 
-    /** 调整终结技范围 */
     default float modifyFinisherRadius(IToolStackView tool, ModifierEntry modifier, float radius) {
         return radius;
     }
 
-    /** 连携引爆后回调 */
-    default void onChainDetonate(IToolStackView tool, ModifierEntry modifier,
-                                 LivingEntity player, List<Element> elements,
-                                 @Nullable LivingEntity center) {
+    default void onChordRelease(IToolStackView tool, ModifierEntry modifier,
+                                LivingEntity player, ChordDescriptor chord,
+                                @Nullable LivingEntity center) {
     }
 
-    /** 命定终结技后回调 */
     default void onChainFinisher(IToolStackView tool, ModifierEntry modifier,
-                                 LivingEntity player, LivingEntity target, List<Element> elements) {
+                                 LivingEntity player, LivingEntity target, ChordDescriptor chord) {
     }
 
-    /** 合并器：逐个调用所有实现（AllMerger） */
     record AllMerger(Collection<ChainModifierHook> modules) implements ChainModifierHook {
         @Override
-        public float modifyChainContribution(IToolStackView tool, ModifierEntry modifier,
-                                             Element element, ElementActionType actionType, float contribution) {
+        public float modifyConcertoGain(IToolStackView tool, ModifierEntry modifier,
+                                        Element element, ElementActionType actionType, float concerto) {
             for (ChainModifierHook module : modules) {
-                contribution = module.modifyChainContribution(tool, modifier, element, actionType, contribution);
+                concerto = module.modifyConcertoGain(tool, modifier, element, actionType, concerto);
             }
-            return contribution;
+            return concerto;
         }
 
         @Override
-        public float modifyDetonateDamage(IToolStackView tool, ModifierEntry modifier, float damage) {
+        public float modifyChordDamage(IToolStackView tool, ModifierEntry modifier,
+                                       ChordDescriptor chord, float damage) {
             for (ChainModifierHook module : modules) {
-                damage = module.modifyDetonateDamage(tool, modifier, damage);
+                damage = module.modifyChordDamage(tool, modifier, chord, damage);
             }
             return damage;
         }
 
         @Override
-        public float modifyDetonateRadius(IToolStackView tool, ModifierEntry modifier, float radius) {
+        public float modifyChordRadius(IToolStackView tool, ModifierEntry modifier,
+                                       ChordDescriptor chord, float radius) {
             for (ChainModifierHook module : modules) {
-                radius = module.modifyDetonateRadius(tool, modifier, radius);
+                radius = module.modifyChordRadius(tool, modifier, chord, radius);
             }
             return radius;
         }
 
         @Override
-        public int modifyDetonateCooldown(IToolStackView tool, ModifierEntry modifier, int cooldown) {
+        public int modifyChordCooldown(IToolStackView tool, ModifierEntry modifier, int cooldown) {
             for (ChainModifierHook module : modules) {
-                cooldown = module.modifyDetonateCooldown(tool, modifier, cooldown);
+                cooldown = module.modifyChordCooldown(tool, modifier, cooldown);
             }
             return cooldown;
         }
 
         @Override
-        public int modifyDetonateBuffDuration(IToolStackView tool, ModifierEntry modifier, int duration) {
+        public int modifyFinaleBuffDuration(IToolStackView tool, ModifierEntry modifier, int duration) {
             for (ChainModifierHook module : modules) {
-                duration = module.modifyDetonateBuffDuration(tool, modifier, duration);
+                duration = module.modifyFinaleBuffDuration(tool, modifier, duration);
             }
             return duration;
         }
@@ -122,19 +116,19 @@ public interface ChainModifierHook {
         }
 
         @Override
-        public void onChainDetonate(IToolStackView tool, ModifierEntry modifier,
-                                    LivingEntity player, List<Element> elements,
-                                    @Nullable LivingEntity center) {
+        public void onChordRelease(IToolStackView tool, ModifierEntry modifier,
+                                   LivingEntity player, ChordDescriptor chord,
+                                   @Nullable LivingEntity center) {
             for (ChainModifierHook module : modules) {
-                module.onChainDetonate(tool, modifier, player, elements, center);
+                module.onChordRelease(tool, modifier, player, chord, center);
             }
         }
 
         @Override
         public void onChainFinisher(IToolStackView tool, ModifierEntry modifier,
-                                    LivingEntity player, LivingEntity target, List<Element> elements) {
+                                    LivingEntity player, LivingEntity target, ChordDescriptor chord) {
             for (ChainModifierHook module : modules) {
-                module.onChainFinisher(tool, modifier, player, target, elements);
+                module.onChainFinisher(tool, modifier, player, target, chord);
             }
         }
     }

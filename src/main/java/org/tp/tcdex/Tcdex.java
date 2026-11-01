@@ -1,91 +1,148 @@
 package org.tp.tcdex;
 
 import com.mojang.logging.LogUtils;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.DistExecutor;
-import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import org.slf4j.Logger;
-import org.tp.tcdex.api.TcdexIntegrationRegistry;
-import org.tp.tcdex.chain.ChainJsonLoader;
-import org.tp.tcdex.effect.TcdexEffects;
-import org.tp.tcdex.element.CustomElementJsonLoader;
-import org.tp.tcdex.integration.IntegrationManager;
-import org.tp.tcdex.mastery.MasteryJsonLoader;
-import org.tp.tcdex.network.PacketHandler;
+import org.tp.tcdex.api.spi.TcdexIntegration;
+import org.tp.tcdex.api.spi.TcdexIntegrationRegistry;
+import org.tp.tcdex.client.TcdexClient;
+import org.tp.tcdex.combat.CombatPipelineOrchestrator;
+import org.tp.tcdex.command.TcdexCommands;
+import org.tp.tcdex.core.TcdexConstants;
+import org.tp.tcdex.core.config.TcdexConfig;
+import org.tp.tcdex.core.registry.TcdexCreativeTabs;
+import org.tp.tcdex.core.registry.TcdexEffects;
+import org.tp.tcdex.core.registry.TcdexItems;
+import org.tp.tcdex.datagen.ModDataGen;
+import org.tp.tcdex.gametest.TcdexGameTests;
+import org.tp.tcdex.integration.IntegrationBootstrap;
+import org.tp.tcdex.network.TcdexNetwork;
+import org.tp.tcdex.state.player.PlayerCombatCapability;
+import org.tp.tcdex.state.world.LevelCombatCapability;
+
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * TCDEX（原命）模组入口。
- *
- * <p>负责网络通道、客户端按键、联动 Add 包、药水效果、物品与配置的注册，
- * 并在 commonSetup 阶段加载 config 下的 JSON 扩展（元素 / 连携 / 精通树）。</p>
+ * TCDEX（原命）v2 模组主入口。
  */
 @Mod(Tcdex.MODID)
-public class Tcdex {
+public final class Tcdex {
 
-    /** 模组 id，需与 META-INF/mods.toml 中的 modId 一致 */
-    public static final String MODID = "tcdex";
-
+    public static final String MODID = TcdexConstants.MODID;
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final List<Runnable> COMMON_SETUP_HOOKS = new CopyOnWriteArrayList<>();
 
-    public Tcdex() {
-        IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
+    public Tcdex(FMLJavaModLoadingContext context) {
+        IEventBus modEventBus = context.getModEventBus();
 
-        // 网络通道（状态同步 / 按键请求）
-        PacketHandler.register();
+        // 1. 网络协议通道
+        TcdexNetwork.register();
 
-        // 客户端按键：全部集中在 TcdexKeybinds，经 DistExecutor 保证客户端类不在服务端加载
-        DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                () -> () -> org.tp.tcdex.client.TcdexKeybinds.register(modEventBus));
-
-        // 所有外部 mod 联动 Add 包（Tinkers / 冰火 / 铁魔法 / JEI 等）
-        IntegrationManager.init(modEventBus);
-
-        // 自定义药水效果（吞噬 / 战争旗帜 / 增幅）
+        // 2. 核心注册表（药水效果、物品、创造栏）与配置/数据生成监听
         TcdexEffects.register(modEventBus);
+        TcdexItems.register(modEventBus);
+        TcdexCreativeTabs.register(modEventBus);
+        modEventBus.addListener(TcdexConfig::onConfigEvent);
+        modEventBus.addListener(ModDataGen::gatherData);
+        modEventBus.addListener(TcdexGameTests::register);
 
-        // commonSetup、物品与创造模式页签
-        modEventBus.addListener(this::commonSetup);
-        ModItems.registerItems(modEventBus);
-        ModCreativeModeTabs.registerCreativeModeTabs(modEventBus);
+        // 3. 统一玩家与世界 Capability
+        modEventBus.addListener(PlayerCombatCapability::onRegisterCapabilities);
+        modEventBus.addListener(LevelCombatCapability::onRegisterCapabilities);
+        modEventBus.addListener(this::onCommonSetup);
 
-        // 服务端生命周期事件
-        MinecraftForge.EVENT_BUS.register(this);
+        IEventBus forgeBus = MinecraftForge.EVENT_BUS;
+        forgeBus.addGenericListener(Entity.class, PlayerCombatCapability::onAttachEntityCapabilities);
+        forgeBus.addGenericListener(Level.class, LevelCombatCapability::onAttachLevelCapabilities);
+        forgeBus.addListener(PlayerCombatCapability::onPlayerClone);
+        forgeBus.addListener(PlayerCombatCapability::onPlayerChangedDimension);
+        forgeBus.addListener(TcdexCommands::onRegisterCommands);
+        forgeBus.addListener(this::onServerStarting);
+        forgeBus.addListener(this::onServerStopping);
 
-        // config/tcdex-common.toml
-        ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, Config.SPEC);
+        // 4. 唯一核心战斗与 Tick 编排管线
+        CombatPipelineOrchestrator.init(forgeBus);
+
+        // 5. 内置软联动 Add 包注册与按需挂载
+        IntegrationBootstrap.registerBuiltins();
+        TcdexIntegrationRegistry.setLateInitHandler(integration -> tryInitIntegration(integration, modEventBus));
+        for (TcdexIntegration integration : TcdexIntegrationRegistry.registered()) {
+            tryInitIntegration(integration, modEventBus);
+        }
+
+        // 6. 纯客户端层隔离初始化
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> TcdexClient.init(modEventBus, forgeBus));
+
+        // 7. 配置文件 config/tcdex-common.toml
+        context.registerConfig(ModConfig.Type.COMMON, TcdexConfig.SPEC);
     }
 
-    private void commonSetup(final FMLCommonSetupEvent event) {
-        // 先加载自定义元素，再加载链/精通——链 JSON 的 contains/exclude 可能引用
-        // 自定义元素 id，加载顺序颠倒会让这些元素解析失败被静默丢弃（审计 #18）。
-        CustomElementJsonLoader.loadAll();
-        // config/tcdex-chain/*.json 简易元素链
-        ChainJsonLoader.loadAll();
-        // config/tcdex-mastery/*.json 自定义精通树
-        MasteryJsonLoader.loadAll();
-
-        IntegrationManager.fireCommonSetup(event);
-
-        LOGGER.info("TCDEX common setup 完成：JSON 扩展（元素/连携/精通树）已加载，活跃联动 Add 包 {} 个",
-                TcdexIntegrationRegistry.getActive().size());
+    public static void addCommonSetupHook(Runnable hook) {
+        if (hook != null) {
+            COMMON_SETUP_HOOKS.add(hook);
+        }
     }
 
-    @SubscribeEvent
-    public void onServerStarting(ServerStartingEvent event) {
-        IntegrationManager.fireServerStarting(event);
+    private static void tryInitIntegration(TcdexIntegration integration, IEventBus modEventBus) {
+        try {
+            if (integration.shouldLoad()) {
+                integration.init(modEventBus);
+                TcdexIntegrationRegistry.markActive(integration);
+                LOGGER.info("TCDEX 已启用软联动 Add 包: {} ({})", integration.displayName(), integration.modId());
+            }
+        } catch (Throwable t) {
+            LOGGER.error("初始化软联动 Add 包失败: {}", integration.modId(), t);
+        }
     }
 
-    @SubscribeEvent
-    public void onServerStopping(ServerStoppingEvent event) {
-        IntegrationManager.fireServerStopping(event);
+    private void onCommonSetup(final FMLCommonSetupEvent event) {
+        for (Runnable hook : COMMON_SETUP_HOOKS) {
+            try {
+                hook.run();
+            } catch (Throwable t) {
+                LOGGER.error("TCDEX commonSetup 钩子执行异常", t);
+            }
+        }
+        for (TcdexIntegration integration : TcdexIntegrationRegistry.active()) {
+            try {
+                integration.onCommonSetup(event);
+            } catch (Throwable t) {
+                LOGGER.error("联动 Add 包 commonSetup 失败: {}", integration.modId(), t);
+            }
+        }
+        LOGGER.info("TCDEX v2 commonSetup 完成，活跃软联动 Add 包 {} 个",
+                TcdexIntegrationRegistry.active().size());
+    }
+
+    private void onServerStarting(final ServerStartingEvent event) {
+        for (TcdexIntegration integration : TcdexIntegrationRegistry.active()) {
+            try {
+                integration.onServerStarting(event);
+            } catch (Throwable t) {
+                LOGGER.error("联动 Add 包 serverStarting 失败: {}", integration.modId(), t);
+            }
+        }
+    }
+
+    private void onServerStopping(final ServerStoppingEvent event) {
+        for (TcdexIntegration integration : TcdexIntegrationRegistry.active()) {
+            try {
+                integration.onServerStopping(event);
+            } catch (Throwable t) {
+                LOGGER.error("联动 Add 包 serverStopping 失败: {}", integration.modId(), t);
+            }
+        }
     }
 }

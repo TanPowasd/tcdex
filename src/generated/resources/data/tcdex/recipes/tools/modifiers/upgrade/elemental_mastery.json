@@ -1,6 +1,12 @@
 {
   "type": "tconstruct:modifier",
   "allow_crystal": true,
+  "conditions": [
+    {
+      "type": "forge:mod_loaded",
+      "modid": "tconstruct"
+    }
+  ],
   "inputs": [
     {
       "item": "minecraft:experience_bottle"
@@ -19,11 +25,5 @@
     "subtracted": {
       "tag": "tconstruct:modifiable/single_use"
     }
-  },
-  "conditions": [
-    {
-      "type": "forge:mod_loaded",
-      "modid": "tconstruct"
-    }
-  ]
+  }
 }

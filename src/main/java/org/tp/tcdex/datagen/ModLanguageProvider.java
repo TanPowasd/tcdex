@@ -2,19 +2,17 @@ package org.tp.tcdex.datagen;
 
 import net.minecraft.data.PackOutput;
 import net.minecraftforge.common.data.LanguageProvider;
-import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.element.Element;
+import org.tp.tcdex.core.TcdexConstants;
 
 /**
- * 生成 assets/tcdex/lang/{en_us,zh_cn}.json。
- * 语言条目集中于此，避免手写 JSON 与代码脱节。
+ * 生成 {@code assets/tcdex/lang/{en_us,zh_cn}.json}。
  */
-public class ModLanguageProvider extends LanguageProvider {
+public final class ModLanguageProvider extends LanguageProvider {
 
     private final String locale;
 
     public ModLanguageProvider(PackOutput output, String locale) {
-        super(output, Tcdex.MODID, locale);
+        super(output, TcdexConstants.MODID, locale);
         this.locale = locale;
     }
 
@@ -135,10 +133,59 @@ public class ModLanguageProvider extends LanguageProvider {
         add("hud.tcdex.transcendence.ready", "Transcendence Ready");
         add("key.tcdex.transcendence", "Activate Transcendence");
         add("key.tcdex.element_burst", "Activate Element Burst");
-        add("key.tcdex.chain_smart", "Smart Chain Action");
-        add("key.tcdex.chain_detonate", "Detonate Chain");
-        add("key.tcdex.chain_finisher", "Chain Finisher");
+        add("key.tcdex.chain_action", "Elemental Symphony Action");
         add("key.categories.tcdex", "TCDEX");
+
+        add("chord.tcdex.monochrome_aria", "Monochrome Aria · Pure Resonance");
+        add("chord.tcdex.dual_duet", "Dual Duet · Harmonic Rondo");
+        add("chord.tcdex.twilight_eclipse", "Twilight Eclipse · Chiaroscuro");
+        add("chord.tcdex.triad_symphony", "Triad Symphony · Elemental Tempest");
+        add("chord.tcdex.omni_finale", "Omni Finale · Primal Cataclysm");
+        add("chord.tcdex.short.monochrome_aria", "Aria");
+        add("chord.tcdex.short.dual_duet", "Duet");
+        add("chord.tcdex.short.twilight_eclipse", "Eclipse");
+        add("chord.tcdex.short.triad_symphony", "Triad");
+        add("chord.tcdex.short.omni_finale", "Omni");
+
+        add("hud.tcdex.chain.sigil.solar", "S");
+        add("hud.tcdex.chain.sigil.arc", "A");
+        add("hud.tcdex.chain.sigil.void", "V");
+        add("hud.tcdex.chain.sigil.stasis", "St");
+        add("hud.tcdex.chain.sigil.strand", "Sr");
+        add("hud.tcdex.chain.sigil.moon", "M");
+        add("hud.tcdex.chain.sigil.mistflow", "Mi");
+        add("hud.tcdex.chain.sigil.tide", "T");
+        add("hud.tcdex.chain.sigil.sinkstar", "Sk");
+        add("hud.tcdex.chain.sigil.prism", "P");
+        add("hud.tcdex.chain.sigil.kinetic", "K");
+
+        add("finale.tcdex.monochrome_aria", "Pure Echo");
+        add("finale.tcdex.dual_duet", "Duet Pursuit");
+        add("finale.tcdex.twilight_eclipse", "Twilight Grace");
+        add("finale.tcdex.triad_symphony", "Triad Surge");
+        add("finale.tcdex.omni_finale", "Omni Dominion");
+
+        add("hud.tcdex.chain.solo", "Solo");
+        add("hud.tcdex.chain.coop", "Ensemble ×%s");
+        add("hud.tcdex.chain.swap_badge", "Swap Ready");
+        add("hud.tcdex.chain.swap_variation", "Swap Variation!");
+        add("hud.tcdex.chain.coop_relay", "Ensemble Support!");
+        add("hud.tcdex.chain.cadenza", "✦ Cadenza ×1.25");
+        add("hud.tcdex.chain.qte_finisher", "[%s] Fate Finisher!");
+        add("hud.tcdex.chain.qte_coop_finisher", "[%s] Ensemble Finisher!");
+        add("hud.tcdex.chain.qte_support", "[%s] Relay Support!");
+        add("hud.tcdex.chain.qte_release", "[%s] Release Chord");
+        add("hud.tcdex.chain.qte_coop_release", "[%s] Ensemble Finale!");
+        add("hud.tcdex.chain.cooldown", "Chord CD %ss");
+        add("hud.tcdex.d2.super_ready", "SUPER CHARGED");
+        add("hud.tcdex.d2.trans_ready", "TRANSCENDENT");
+        add("hud.tcdex.d2.shield_break", "SHIELD BROKEN");
+        add("hud.tcdex.d2.finisher_tag", "Finisher");
+        add("hud.tcdex.d2.fireteam", "Fireteam ×%s");
+        add("hud.tcdex.d2.armor_weapon", "A %1$s · W %2$s");
+        add("hud.tcdex.d2.unarmed", "Unarmed");
+        add("command.tcdex.chain.mode.set", "Elemental Symphony mode set to: %s");
+        add("command.tcdex.chain.mode.invalid", "Invalid mode '%s' (choose: auto / solo / coop)");
         add("hud.tcdex.all_permitted.yun", "All Permitted");
         add("hud.tcdex.all_permitted.xu", "Nothing is True");
         add("hud.tcdex.all_permitted.sin", "Sin");
@@ -285,10 +332,59 @@ public class ModLanguageProvider extends LanguageProvider {
         add("hud.tcdex.transcendence.ready", "超越就绪");
         add("key.tcdex.transcendence", "激活超越");
         add("key.tcdex.element_burst", "释放元素爆发");
-        add("key.tcdex.chain_smart", "智能连携");
-        add("key.tcdex.chain_detonate", "连携引爆");
-        add("key.tcdex.chain_finisher", "命定终结");
+        add("key.tcdex.chain_action", "原命交响连携");
         add("key.categories.tcdex", "TCDEX");
+
+        add("chord.tcdex.monochrome_aria", "同素叠唱 · 纯粹咏叹");
+        add("chord.tcdex.dual_duet", "双色交响 · 协奏回旋");
+        add("chord.tcdex.twilight_eclipse", "光暗混成 · 暮光蚀刻");
+        add("chord.tcdex.triad_symphony", "三彩协奏 · 元素风暴");
+        add("chord.tcdex.omni_finale", "万象终章 · 原命崩解");
+        add("chord.tcdex.short.monochrome_aria", "叠唱");
+        add("chord.tcdex.short.dual_duet", "交响");
+        add("chord.tcdex.short.twilight_eclipse", "暮光");
+        add("chord.tcdex.short.triad_symphony", "风暴");
+        add("chord.tcdex.short.omni_finale", "万象");
+
+        add("hud.tcdex.chain.sigil.solar", "日");
+        add("hud.tcdex.chain.sigil.arc", "电");
+        add("hud.tcdex.chain.sigil.void", "虚");
+        add("hud.tcdex.chain.sigil.stasis", "冰");
+        add("hud.tcdex.chain.sigil.strand", "缚");
+        add("hud.tcdex.chain.sigil.moon", "月");
+        add("hud.tcdex.chain.sigil.mistflow", "罡");
+        add("hud.tcdex.chain.sigil.tide", "水");
+        add("hud.tcdex.chain.sigil.sinkstar", "星");
+        add("hud.tcdex.chain.sigil.prism", "棱");
+        add("hud.tcdex.chain.sigil.kinetic", "动");
+
+        add("finale.tcdex.monochrome_aria", "纯化余韵");
+        add("finale.tcdex.dual_duet", "回旋追击");
+        add("finale.tcdex.twilight_eclipse", "暮光余韵");
+        add("finale.tcdex.triad_symphony", "三彩精通");
+        add("finale.tcdex.omni_finale", "万象君临");
+
+        add("hud.tcdex.chain.solo", "独奏");
+        add("hud.tcdex.chain.coop", "战团合奏 ×%s");
+        add("hud.tcdex.chain.swap_badge", "切武变奏");
+        add("hud.tcdex.chain.swap_variation", "切武变奏!");
+        add("hud.tcdex.chain.coop_relay", "协奏支援!");
+        add("hud.tcdex.chain.cadenza", "✦ 华彩 ×1.25");
+        add("hud.tcdex.chain.qte_finisher", "[%s] 破绽终结!");
+        add("hud.tcdex.chain.qte_coop_finisher", "[%s] 合奏处决!");
+        add("hud.tcdex.chain.qte_support", "[%s] 协奏支援!");
+        add("hud.tcdex.chain.qte_release", "[%s] 奏响和弦");
+        add("hud.tcdex.chain.qte_coop_release", "[%s] 合奏终章!");
+        add("hud.tcdex.chain.cooldown", "和弦冷却 %ss");
+        add("hud.tcdex.d2.super_ready", "超能已就绪");
+        add("hud.tcdex.d2.trans_ready", "超越就绪");
+        add("hud.tcdex.d2.shield_break", "护盾破碎");
+        add("hud.tcdex.d2.finisher_tag", "终结");
+        add("hud.tcdex.d2.fireteam", "火力战队 ×%s");
+        add("hud.tcdex.d2.armor_weapon", "甲%1$s · 武%2$s");
+        add("hud.tcdex.d2.unarmed", "徒手");
+        add("command.tcdex.chain.mode.set", "原命连携模式偏好已设为: %s");
+        add("command.tcdex.chain.mode.invalid", "无效连携模式 '%s'（可选: auto / solo / coop）");
         add("hud.tcdex.all_permitted.yun", "万事皆允");
         add("hud.tcdex.all_permitted.xu", "万物皆虚");
         add("hud.tcdex.all_permitted.sin", "罪业");

@@ -7,24 +7,26 @@
 # Gradle build folder
 build
 
-# IntelliJ
+# IntelliJ / Eclipse / VS Code
 out/
 .idea
 *.iml
-# mpeltonen/sbt-idea plugin
 .idea_modules/
+.vscode/
+bin/
 
 # virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 
 # Common working directory
 run
+run-data
 
 # DataGen cache (generated resources themselves are committed)
 src/generated/resources/.cache
 
 # ===== AI / 智能体相关（严禁入库） =====
-# 这些是本地开发者的智能体配置与工作产物，不属于 mod 源码。
+.mimosa/
 .dsh/
 .agents/
 .claude/

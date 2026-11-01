@@ -1,38 +1,45 @@
 package org.tp.tcdex.integration.iceandfire;
 
 import net.minecraft.resources.ResourceLocation;
-import net.minecraftforge.common.MinecraftForge;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.registries.ForgeRegistries;
-import org.tp.tcdex.api.ITcdexIntegration;
-import org.tp.tcdex.api.TcdexElementAPI;
-import org.tp.tcdex.element.Element;
-import org.tp.tcdex.element.Elements;
+import org.tp.tcdex.api.TcdexElementsApi;
+import org.tp.tcdex.api.chain.ElementActionType;
+import org.tp.tcdex.api.element.Element;
+import org.tp.tcdex.api.element.Elements;
+import org.tp.tcdex.api.spi.ExternalAttackResolver;
+import org.tp.tcdex.api.spi.TcdexIntegration;
+
+import javax.annotation.Nullable;
+import java.util.Locale;
 
 /**
- * 冰与火之舞联动 add 包。
- *
- * <p>深化内容：</p>
- * <ul>
- *   <li>更多冰火生物获得元素护盾 / 元素攻击（护盾提供器）</li>
- *   <li>龙类等关键生物拥有元素抗性与弱点</li>
- *   <li>龙息 / 龙爪等冰火伤害参与元素反应、元素护盾破盾、元素能量</li>
- * </ul>
+ * 冰与火之舞（Ice and Fire）软联动模块：护盾提供器、龙类与魔物抗性弱点表、龙息/龙爪攻击元素化桥接。
  */
-public class IceAndFireIntegration implements ITcdexIntegration {
+public final class IceAndFireIntegration implements TcdexIntegration {
+
+    public static final String MOD_ID = "iceandfire";
+    private static final float IAF_STACK_SCALE = 0.6f;
 
     @Override
-    public String getModId() {
-        return "iceandfire";
+    public String modId() {
+        return MOD_ID;
+    }
+
+    @Override
+    public String displayName() {
+        return "Ice and Fire: Dragons";
     }
 
     @Override
     public void init(IEventBus modEventBus) {
-        MinecraftForge.EVENT_BUS.register(IceAndFireEvents.class);
-
-        TcdexElementAPI.registerShieldProvider(entity -> {
+        TcdexElementsApi.registerShieldProvider(entity -> {
             ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
-            if (key == null || !"iceandfire".equals(key.getNamespace())) {
+            if (key == null || !MOD_ID.equals(key.getNamespace())) {
                 return null;
             }
             return switch (key.getPath()) {
@@ -48,47 +55,105 @@ public class IceAndFireIntegration implements ITcdexIntegration {
         });
 
         registerResistances();
+        ExternalAttackResolver.register(IceAndFireIntegration::resolveAttack);
+    }
+
+    @Nullable
+    private static ExternalAttackResolver.ResolvedExternalAttack resolveAttack(DamageSource source, LivingEntity target) {
+        Entity direct = source.getDirectEntity();
+        Entity causing = source.getEntity();
+
+        // 怪物普通近战命中玩家已由 CombatPipelineOrchestrator 怪物元素攻击阶段处理，避免重复叠加；
+        // 但冰火投射物/龙息（direct != causing）或对非玩家目标的攻击通过外部攻击解析器统一结算。
+        if (target instanceof Player && causing instanceof LivingEntity && !(causing instanceof Player) && direct == causing) {
+            return null;
+        }
+
+        Element element = elementFromEntity(direct);
+        if (element == null) {
+            element = elementFromEntity(causing);
+        }
+        if (element == null) {
+            return null;
+        }
+        return new ExternalAttackResolver.ResolvedExternalAttack(
+                element, IAF_STACK_SCALE, ElementActionType.SKILL, true);
+    }
+
+    @Nullable
+    private static Element elementFromEntity(@Nullable Entity entity) {
+        if (entity == null) {
+            return null;
+        }
+        ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
+        if (key == null || !MOD_ID.equals(key.getNamespace())) {
+            return null;
+        }
+        return matchElement(key.getPath());
+    }
+
+    @Nullable
+    private static Element matchElement(String path) {
+        String p = path.toLowerCase(Locale.ROOT);
+        if (p.contains("fire_dragon") || p.contains("ifrit") || p.contains("salamander") || p.contains("fire")) {
+            return Elements.SOLAR;
+        }
+        if (p.contains("ice_dragon") || p.contains("frost") || p.contains("snow") || p.contains("ice")) {
+            return Elements.STASIS;
+        }
+        if (p.contains("lightning_dragon") || p.contains("lightning") || p.contains("electric")) {
+            return Elements.ARC;
+        }
+        if (p.contains("sea_serpent") || p.contains("amphithere") || p.contains("siren")) {
+            return Elements.TIDE;
+        }
+        if (p.contains("hippogryph") || p.contains("pixie") || p.contains("stymphalian")) {
+            return Elements.MISTFLOW;
+        }
+        if (p.contains("myrmex") || p.contains("hydra")) {
+            return Elements.STRAND;
+        }
+        if (p.contains("deathworm") || p.contains("ghost") || p.contains("lich") || p.contains("troll")
+                || p.contains("cyclops") || p.contains("cockatrice") || p.contains("gorgon")) {
+            return Elements.VOID;
+        }
+        return null;
     }
 
     private static void registerResistances() {
-        // 龙类：本系抗性，互克系弱点
-        TcdexElementAPI.registerResistance("iceandfire:fire_dragon", Elements.SOLAR, 0.3f);
-        TcdexElementAPI.registerResistance("iceandfire:fire_dragon", Elements.STASIS, 1.8f);
-        TcdexElementAPI.registerResistance("iceandfire:fire_dragon", Elements.ARC, 1.2f);
+        TcdexElementsApi.registerResistance("iceandfire:fire_dragon", Elements.SOLAR, 0.3f);
+        TcdexElementsApi.registerResistance("iceandfire:fire_dragon", Elements.STASIS, 1.8f);
+        TcdexElementsApi.registerResistance("iceandfire:fire_dragon", Elements.ARC, 1.2f);
 
-        TcdexElementAPI.registerResistance("iceandfire:ice_dragon", Elements.STASIS, 0.3f);
-        TcdexElementAPI.registerResistance("iceandfire:ice_dragon", Elements.SOLAR, 1.8f);
-        TcdexElementAPI.registerResistance("iceandfire:ice_dragon", Elements.ARC, 1.2f);
+        TcdexElementsApi.registerResistance("iceandfire:ice_dragon", Elements.STASIS, 0.3f);
+        TcdexElementsApi.registerResistance("iceandfire:ice_dragon", Elements.SOLAR, 1.8f);
+        TcdexElementsApi.registerResistance("iceandfire:ice_dragon", Elements.ARC, 1.2f);
 
-        TcdexElementAPI.registerResistance("iceandfire:lightning_dragon", Elements.ARC, 0.3f);
-        TcdexElementAPI.registerResistance("iceandfire:lightning_dragon", Elements.VOID, 1.5f);
-        TcdexElementAPI.registerResistance("iceandfire:lightning_dragon", Elements.SOLAR, 1.2f);
+        TcdexElementsApi.registerResistance("iceandfire:lightning_dragon", Elements.ARC, 0.3f);
+        TcdexElementsApi.registerResistance("iceandfire:lightning_dragon", Elements.VOID, 1.5f);
+        TcdexElementsApi.registerResistance("iceandfire:lightning_dragon", Elements.SOLAR, 1.2f);
 
-        // 火系生物
-        TcdexElementAPI.registerResistance("iceandfire:ifrit", Elements.SOLAR, 0.5f);
-        TcdexElementAPI.registerResistance("iceandfire:ifrit", Elements.STASIS, 1.5f);
-        TcdexElementAPI.registerResistance("iceandfire:salamander", Elements.SOLAR, 0.5f);
-        TcdexElementAPI.registerResistance("iceandfire:salamander", Elements.STASIS, 1.5f);
+        TcdexElementsApi.registerResistance("iceandfire:ifrit", Elements.SOLAR, 0.5f);
+        TcdexElementsApi.registerResistance("iceandfire:ifrit", Elements.STASIS, 1.5f);
+        TcdexElementsApi.registerResistance("iceandfire:salamander", Elements.SOLAR, 0.5f);
+        TcdexElementsApi.registerResistance("iceandfire:salamander", Elements.STASIS, 1.5f);
 
-        // 海洋 / 飞行
-        TcdexElementAPI.registerResistance("iceandfire:sea_serpent", Elements.TIDE, 0.5f);
-        TcdexElementAPI.registerResistance("iceandfire:sea_serpent", Elements.ARC, 1.5f);
-        TcdexElementAPI.registerResistance("iceandfire:amphithere", Elements.TIDE, 0.6f);
-        TcdexElementAPI.registerResistance("iceandfire:amphithere", Elements.ARC, 1.4f);
+        TcdexElementsApi.registerResistance("iceandfire:sea_serpent", Elements.TIDE, 0.5f);
+        TcdexElementsApi.registerResistance("iceandfire:sea_serpent", Elements.ARC, 1.5f);
+        TcdexElementsApi.registerResistance("iceandfire:amphithere", Elements.TIDE, 0.6f);
+        TcdexElementsApi.registerResistance("iceandfire:amphithere", Elements.ARC, 1.4f);
 
-        // 虚空 / 亡灵
-        TcdexElementAPI.registerResistance("iceandfire:ghost", Elements.VOID, 0.5f);
-        TcdexElementAPI.registerResistance("iceandfire:ghost", Elements.SOLAR, 1.5f);
-        TcdexElementAPI.registerResistance("iceandfire:lich", Elements.VOID, 0.5f);
-        TcdexElementAPI.registerResistance("iceandfire:lich", Elements.SOLAR, 1.5f);
-        TcdexElementAPI.registerResistance("iceandfire:deathworm", Elements.VOID, 0.6f);
-        TcdexElementAPI.registerResistance("iceandfire:deathworm", Elements.SOLAR, 1.4f);
+        TcdexElementsApi.registerResistance("iceandfire:ghost", Elements.VOID, 0.5f);
+        TcdexElementsApi.registerResistance("iceandfire:ghost", Elements.SOLAR, 1.5f);
+        TcdexElementsApi.registerResistance("iceandfire:lich", Elements.VOID, 0.5f);
+        TcdexElementsApi.registerResistance("iceandfire:lich", Elements.SOLAR, 1.5f);
+        TcdexElementsApi.registerResistance("iceandfire:deathworm", Elements.VOID, 0.6f);
+        TcdexElementsApi.registerResistance("iceandfire:deathworm", Elements.SOLAR, 1.4f);
 
-        // 自然 / 缚丝
-        TcdexElementAPI.registerResistance("iceandfire:hydra", Elements.STRAND, 0.6f);
-        TcdexElementAPI.registerResistance("iceandfire:hydra", Elements.SOLAR, 1.5f);
-        TcdexElementAPI.registerResistance("iceandfire:myrmex_worker", Elements.STRAND, 0.7f);
-        TcdexElementAPI.registerResistance("iceandfire:myrmex_soldier", Elements.STRAND, 0.6f);
-        TcdexElementAPI.registerResistance("iceandfire:myrmex_queen", Elements.STRAND, 0.5f);
+        TcdexElementsApi.registerResistance("iceandfire:hydra", Elements.STRAND, 0.6f);
+        TcdexElementsApi.registerResistance("iceandfire:hydra", Elements.SOLAR, 1.5f);
+        TcdexElementsApi.registerResistance("iceandfire:myrmex_worker", Elements.STRAND, 0.7f);
+        TcdexElementsApi.registerResistance("iceandfire:myrmex_soldier", Elements.STRAND, 0.6f);
+        TcdexElementsApi.registerResistance("iceandfire:myrmex_queen", Elements.STRAND, 0.5f);
     }
 }

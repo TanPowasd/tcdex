@@ -5,5 +5,5 @@
   "validators": [
     "curios:tag"
   ],
-  "drop_rule": "default"
+  "drop_rule": "DEFAULT"
 }

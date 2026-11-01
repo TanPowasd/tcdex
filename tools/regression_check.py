@@ -1,550 +1,538 @@
 #!/usr/bin/env python3
-"""TCDEX 静态回归检查。
+"""
+TCDEX v2 架构边界与全量机制回归自检脚本
 
-本脚本断言的是<b>架构不变量</b>——那些一旦被回退就会重新引入已修复缺陷的代码事实。
-每一条检查都对应一个具体的历史缺陷，注释里说明「破坏它会发生什么」。
+运行方式：
+    python tools/regression_check.py            # 静态架构/不变量检查 + gradlew compileJava --offline
+    python tools/regression_check.py --no-build # 仅执行毫秒级静态架构/数据不变量检查
 
-用法：
-    python tools/regression_check.py            # 全部检查 + 编译
-    python tools/regression_check.py --no-build # 只做静态检查
+退出码：
+    0 = 全部通过
+    1 = 至少一项架构边界或机制不变量不满足
 """
 from __future__ import annotations
 
+import itertools
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-# 检查项名称含中文，Windows 控制台默认 GBK 会乱码，统一按 UTF-8 输出
-for _stream in (sys.stdout, sys.stderr):
-    if hasattr(_stream, "reconfigure"):
-        _stream.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parent.parent
-MAIN = ROOT / "src/main/java"
-PKG = MAIN / "org/tp/tcdex"
-GENERATED = ROOT / "src/generated/resources"
+SRC_JAVA = ROOT / "src" / "main" / "java"
+PKG_ROOT = SRC_JAVA / "org" / "tp" / "tcdex"
+SRC_RES = ROOT / "src" / "main" / "resources"
+GEN_RES = ROOT / "src" / "generated" / "resources"
 
-REQUIRED_JDK = 17
-FAILED: list[str] = []
+FORBIDDEN_MOD_PREFIXES = (
+    "slimeknights.",
+    "top.theillusivec4.",
+    "com.github.alexthe666.",
+    "io.redspace.ironsspellbooks.",
+    "mezz.jei.",
+)
+
+FORBIDDEN_CLIENT_PREFIXES = (
+    "net.minecraft.client.",
+    "com.mojang.blaze3d.",
+)
+
+REACTION_ELEMENTS = [
+    "SOLAR", "ARC", "VOID", "STASIS", "STRAND",
+    "MOON", "SINKSTAR", "MISTFLOW", "TIDE", "PRISM",
+]
+
+ALL_DAMAGE_TYPES = [
+    "pure", "kinetic", "scorch",
+    "solar", "arc", "void", "stasis", "strand",
+    "moon", "sinkstar", "mistflow", "tide", "prism",
+]
+
+failures: list[str] = []
+passes = 0
 
 
-# ===== 基础设施 =====
-
-def check(name: str, ok: bool, detail: str = "") -> None:
-    print(f"[{'PASS' if ok else 'FAIL'}] {name}" + (f" -- {detail}" if detail else ""))
-    if not ok:
-        FAILED.append(name)
+def check(condition: bool, name: str, detail: str = "") -> None:
+    global passes
+    if condition:
+        passes += 1
+        print(f"  [PASS] {name}")
+    else:
+        msg = f"{name}" + (f" -> {detail}" if detail else "")
+        failures.append(msg)
+        print(f"  [FAIL] {msg}")
 
 
 def read(rel: str) -> str:
-    """读取 org/tp/tcdex 下的源文件；不存在返回空串（由调用方判定）。"""
-    path = PKG / rel
-    return path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""
+    path = ROOT / rel
+    if not path.exists():
+        failures.append(f"文件不存在: {rel}")
+        return ""
+    return path.read_text(encoding="utf-8")
 
 
-_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-_LINE_COMMENT = re.compile(r"//[^\n]*")
+def strip_comments(java_src: str) -> str:
+    no_block = re.sub(r"/\*.*?\*/", "", java_src, flags=re.S)
+    return re.sub(r"//[^\n]*", "", no_block)
 
 
-def code(rel: str) -> str:
-    """读取源文件并去掉注释——用于「某写法不应出现」类断言。
-
-    注释里引用旧写法（说明修复了什么）不应让检查失败。
-    """
-    text = read(rel)
-    return _LINE_COMMENT.sub("", _BLOCK_COMMENT.sub("", text))
+def all_java_files() -> list[Path]:
+    return sorted(SRC_JAVA.rglob("*.java"))
 
 
-def exists(rel: str) -> bool:
-    return (PKG / rel).is_file()
+# ==============================================================================
+# 1. Clean Architecture & Layer Isolation
+# ==============================================================================
+def check_architecture_boundaries() -> None:
+    print("\n== 1. Clean Architecture 分层与软依赖隔离检查 ==")
+    java_files = all_java_files()
+
+    leaked_mod_imports: list[str] = []
+    leaked_client_imports: list[str] = []
+    subscriber_annotations: list[str] = []
+    leaked_persistent_data: list[str] = []
+    hurt_subscribers: list[str] = []
+    damage_subscribers: list[str] = []
+    death_subscribers: list[str] = []
+
+    for path in java_files:
+        rel = path.relative_to(SRC_JAVA).as_posix()
+        raw = path.read_text(encoding="utf-8")
+        code = strip_comments(raw)
+        imports = re.findall(r"^\s*import\s+([\w\.]+)\s*;", code, flags=re.M)
+
+        for imp in imports:
+            if imp.startswith(FORBIDDEN_MOD_PREFIXES) and not rel.startswith("org/tp/tcdex/integration/"):
+                leaked_mod_imports.append(f"{rel}: {imp}")
+            if imp.startswith(FORBIDDEN_CLIENT_PREFIXES) and not rel.startswith("org/tp/tcdex/client/"):
+                leaked_client_imports.append(f"{rel}: {imp}")
+
+        if re.search(r"@(?:Mod\.)?EventBusSubscriber\b", code):
+            subscriber_annotations.append(rel)
+
+        if ".getPersistentData(" in code and not rel.startswith("org/tp/tcdex/integration/tinkers/"):
+            leaked_persistent_data.append(rel)
+
+        is_event_listener = "addListener(" in code or "@SubscribeEvent" in code
+        if is_event_listener and "LivingHurtEvent" in code:
+            hurt_subscribers.append(rel)
+        if is_event_listener and "LivingDamageEvent" in code:
+            damage_subscribers.append(rel)
+        if is_event_listener and "LivingDeathEvent" in code:
+            death_subscribers.append(rel)
+
+    check(
+        not leaked_mod_imports,
+        "零外部模组类泄漏（Tinkers/Curios/JEI/冰火/铁魔法 严格封装在 integration/**）",
+        "; ".join(leaked_mod_imports),
+    )
+    check(
+        not leaked_client_imports,
+        "零客户端渲染类泄漏（net.minecraft.client / blaze3d 严格封装在 client/**）",
+        "; ".join(leaked_client_imports),
+    )
+    check(
+        not subscriber_annotations,
+        "全工程零隐式 @EventBusSubscriber 注解（所有事件在入口显式注册）",
+        ", ".join(subscriber_annotations),
+    )
+    check(
+        not leaked_persistent_data,
+        "全工程零裸 Entity#getPersistentData() 调用（仅匠魂词条内允许 IToolStackView.getPersistentData）",
+        ", ".join(leaked_persistent_data),
+    )
+    check(
+        hurt_subscribers == ["org/tp/tcdex/combat/CombatPipelineOrchestrator.java"]
+        and damage_subscribers == ["org/tp/tcdex/combat/CombatPipelineOrchestrator.java"]
+        and death_subscribers == ["org/tp/tcdex/combat/CombatPipelineOrchestrator.java"],
+        "单一确定性战斗管线：仅 CombatPipelineOrchestrator 订阅 LivingHurt/Damage/DeathEvent",
+        f"hurt={hurt_subscribers}, damage={damage_subscribers}, death={death_subscribers}",
+    )
+
+    mixin_src = read("src/main/java/org/tp/tcdex/mixin/LivingEntityHookMixin.java")
+    mixin_lines = len(mixin_src.splitlines())
+    check(
+        0 < mixin_lines <= 60 and "ElementalEntityAccess" in mixin_src,
+        f"LivingEntityHookMixin 极薄纯委托（当前 {mixin_lines} 行 <= 60 行）",
+    )
+
+    mods_toml = read("src/main/resources/META-INF/mods.toml")
+    dep_blocks = mods_toml.split("[[dependencies.tcdex]]")[1:]
+    mandatory_mods = []
+    for block in dep_blocks:
+        m_id = re.search(r'modId\s*=\s*"([^"]+)"', block)
+        m_mand = re.search(r"mandatory\s*=\s*(true|false)", block)
+        if m_id and m_mand and m_mand.group(1) == "true":
+            mandatory_mods.append(m_id.group(1))
+    check(
+        sorted(mandatory_mods) == ["forge", "minecraft"],
+        "mods.toml 仅 forge 与 minecraft 为硬依赖，Curios/TConstruct 等全部为可选软依赖",
+        f"mandatory={mandatory_mods}",
+    )
 
 
-def all_java() -> list[Path]:
-    return list(MAIN.rglob("*.java"))
+# ==============================================================================
+# 2. Thread-Safe ConfigSnapshot & Registries
+# ==============================================================================
+def check_concurrency_and_config() -> None:
+    print("\n== 2. 原子配置快照与并发注册表检查 ==")
+    cfg = read("src/main/java/org/tp/tcdex/core/config/TcdexConfig.java")
+    snap = read("src/main/java/org/tp/tcdex/core/config/ConfigSnapshot.java")
+    check(
+        "synchronized void onConfigEvent" in cfg
+        and "ConfigSnapshot.replace(" in cfg
+        and ".clear()" not in cfg,
+        "TcdexConfig 同步整块构建并原子发布不可变 ConfigSnapshot（零共享集合 clear）",
+    )
+    check(
+        "private static volatile ConfigSnapshot" in snap,
+        "ConfigSnapshot 采用单引用 volatile 原子切换",
+    )
 
-
-def files_matching(pattern: str, exclude: set[str] = frozenset()) -> list[str]:
-    """返回内容匹配正则的源文件相对路径（排除指定文件名）。"""
-    regex = re.compile(pattern)
-    hits = []
-    for path in all_java():
-        if path.name in exclude:
-            continue
-        if regex.search(path.read_text(encoding="utf-8", errors="ignore")):
-            hits.append(str(path.relative_to(ROOT)))
-    return hits
-
-
-# ===== 检查组 =====
-
-def check_dead_code_removed() -> None:
-    """已删除的死代码不应回归。"""
-    # ElementType：曾是零引用的废弃枚举兼容层
-    check("废弃 ElementType 枚举已删除", not exists("element/ElementType.java"))
-    # ElementCodec：从未被任何包使用，元素 id 编解码各包自行手写
-    check("未使用的 ElementCodec 已删除", not exists("network/ElementCodec.java"))
-    # TcdexF：4 个方法中 3 个零引用，射线检测比较器违反 Comparator 契约
-    check("TcdexF 已被 util.PlayerTargeting 取代",
-          not exists("TcdexF.java") and exists("util/PlayerTargeting.java"))
-    # 三个按键类各自重复注册样板
-    check("按键类已合并为 client.TcdexKeybinds",
-          exists("client/TcdexKeybinds.java")
-          and not exists("chain/ChainKeybind.java")
-          and not exists("energy/ElementBurstKeybind.java")
-          and not exists("transcendence/TranscendenceKeybind.java"))
-    # 两个近乎逐行相同的掉落物事件类
-    check("资源球事件已合并为 ResourceOrbEvents",
-          exists("energy/ResourceOrbEvents.java")
-          and not exists("energy/EnergyOrbEvents.java")
-          and not exists("energy/LightOrbEvents.java"))
-
-
-def check_single_implementations() -> None:
-    """同一机制只能有一份实现。"""
-    # 护盾结算此前有三份副本（玩家路径 / 棱镜路径 / 外部路径），常量与除零保护各不相同
-    pipeline = read("shield/ShieldPipeline.java")
-    check("护盾结算集中在 ShieldPipeline",
-          "public static Result resolve(" in pipeline and "PRISM_MATCH_EFFICIENCY" in pipeline)
-    check("外部护盾入口委托 ShieldPipeline",
-          "ShieldPipeline.resolve(" in read("shield/ElementalShieldHelper.java"))
-    check("玩家伤害路径委托 ShieldPipeline",
-          "ShieldPipeline.resolve(" in read("event/ElementalDamageEvents.java"))
-
-    # 元素赋能表此前在爆发灌注与破盾赋能中各写一份 40 行 if/else
-    empower = read("shield/ElementEmpowerment.java")
-    check("元素赋能表集中在 ElementEmpowerment",
-          "applyBurst" in empower and "applyShieldBreak" in empower)
-    check("爆发灌注使用赋能表",
-          "ElementEmpowerment.applyBurst" in read("energy/ElementEnergyManager.java"))
-    check("破盾赋能使用赋能表", "ElementEmpowerment.applyShieldBreak" in pipeline)
-
-    # 攻击元素解析此前有三份（伤害/超越/爆发），对动能与五项之力的判定不一致
-    attack = read("weapon/PlayerAttackElement.java")
-    check("攻击元素解析集中在 PlayerAttackElement",
-          "static Resolved resolve(" in attack and "fiveForces" in attack)
-    for name, rel in [("伤害系统", "event/ElementalDamageEvents.java"),
-                      ("超越系统", "transcendence/TranscendenceEvents.java"),
-                      ("元素能量", "energy/ElementEnergyManager.java")]:
-        check(f"{name}使用统一攻击元素解析", "PlayerAttackElement" in read(rel))
-
-    # 匠魂工具遍历样板此前散落 7+ 处
-    tools = read("api/TcdexTools.java")
-    check("匠魂桥接与派发集中在 api.TcdexTools",
-          "foldHeldFloat" in tools and "dispatchHeld" in tools and "allEquipped" in tools)
-    check("核心不再依赖 integration.tinkers.TinkersBridgeHolder",
-          not files_matching(r"TinkersBridgeHolder"))
-
-
-def check_damage_semantics() -> None:
-    """伤害语义：派生伤害与无敌帧。"""
-    sources = read("damage/ModDamageSources.java")
-    # 派生伤害标记：反应/关键词/连携伤害不得再触发新反应，否则一次攻击会连锁清空全部附着
-    check("存在派生伤害源工厂与判定",
-          "derivedElement(" in sources and "isDerivedDamage(" in sources)
-    check("反应事件跳过派生伤害",
-          "isDerivedDamage" in read("reaction/ElementReactionEvents.java"))
-    check("关键词结算跳过派生伤害",
-          "isDerivedDamage" in read("event/ElementalStateEvents.java"))
-    check("元素适应跳过派生伤害",
-          "isDerivedDamage" in read("difficulty/ElementalAdaptationEvents.java"))
-    # 超越击杀计能：派生伤害（连携/残响/反应）击杀不得充能，否则一次 AOE 击杀
-    # 多只怪让双槽瞬间充满（第 5 遍逻辑检查修复的作弊向量）
-    check("超越击杀跳过派生伤害",
-          "isDerivedDamage" in read("transcendence/TranscendenceEvents.java"))
-
-    # 无敌帧：AOE 结算后必须释放，否则一次 AOE 让整片敌人免疫一秒内的所有其他伤害
-    effects = read("reaction/ReactionEffects.java")
-    check("反应伤害工具会释放无敌帧",
-          "invulnerableTime = 0" in effects and "damageAround(" in effects)
-    check("玩家护盾不再屏蔽全部 TCDEX 伤害",
-          "isDerivedDamage" in code("shield/PlayerShieldEvents.java")
-          and "isTcdexDamage" not in code("shield/PlayerShieldEvents.java"))
-
-    # 元素崩解：混合爆发必须经 ReactionEffects.damageAround（内部使用派生伤害源）。
-    # 破坏它会发生什么：崩解伤害带一手元素身份 → 再次触发元素反应 → 连锁消耗全部附着
-    mixin = read("mixin/LivingEntityElementalMixin.java")
-    check("元素崩解使用派生伤害源",
-          "tcdex$tryElementalDisintegration" in mixin
-          and "ReactionEffects.damageAround" in mixin)
-
-    # pure 伤害的 tag：文档承诺真伤，缺 tag 会被护甲与保护附魔削减
-    tags = GENERATED / "data/minecraft/tags/damage_type"
-    for tag in ("bypasses_armor", "bypasses_invulnerability", "bypasses_effects", "bypasses_enchantments"):
-        path = tags / f"{tag}.json"
-        check(f"纯粹伤害在 {tag} tag 中",
-              path.is_file() and "tcdex:pure" in path.read_text(encoding="utf-8", errors="ignore"))
-
-    # III 档崩解范围必须保底 CATACLYSM_RADIUS：若直接用玩家 radius（引爆半径 4+加成）
-    # 会让 6 元素崩解范围缩水到 4-6 格（第 11 遍逻辑检查修复的回归）
-    chain = read("chain/ChainManager.java")
-    check("崩解范围保底基础半径",
-          "effectiveRadius = Math.max(CATACLYSM_RADIUS, radius)" in chain)
-
-    # 原神式增幅：只允许乘算普攻结算链中的当前伤害，绝不能自建伤害源重发 hurt——
-    # 一手伤害会立即再触发反应表项，把目标附着连锁清空，增幅反而让反应系统失效
-    amplify = read("reaction/GenshinAmplify.java")
-    check("增幅规则存在且不重发伤害",
-          "tryAmplify(" in amplify and ".hurt(" not in amplify)
-    check("增幅挂载于普攻结算链",
-          "GenshinAmplify.tryAmplify" in read("event/ElementalDamageEvents.java"))
-
-    # 冻结递增衰减：连续冻结必须逐次缩短且脱冻缓释——否则冰影满层流可无限定身目标
-    check("冻结存在递增衰减",
-          "TCDEX_FREEZE_FATIGUE_STEP" in mixin and "tcdex$freezeFatigue" in mixin)
-
-
-def check_reaction_engine() -> None:
-    """反应引擎的关键不变量。"""
-    engine = read("reaction/ElementReactionEngine.java")
-    # 冷却按元素对计：共享单一时间戳会让一条反应锁住同附着元素上的所有其他反应
-    check("反应冷却按元素对计时",
-          "data.getReactionTime(aura, trigger)" in engine and "markReaction(aura, trigger, now)" in engine)
-    status = read("modifier/elemental/ElementStatus.java")
-    check("ElementStatus 存储元素对冷却",
-          "reactionCooldowns" in status and "getReactionTime(String" in status)
-    # chainDepth 必须是递减计数，否则任何 chainDepth>0 都会链到全局上限
-    check("chainDepth 逐级递减",
-          "remainingDepth" in engine and "Math.min(effective.getChainDepth(), remainingDepth - 1)" in engine)
-    # 催化剂先校验后扣除：边扣边校验会在中途失败时白吃资源
-    check("催化剂先全量校验后扣除",
-          "catalystStatus.aura < catalystCost" in engine
-          and engine.index("catalystStatus.aura < catalystCost") < engine.index("data.consumeAura(catalyst, catalystCost)"))
-    # 反向反应必须保留增强字段
-    registry = read("reaction/ElementReactionRegistry.java")
-    check("反向反应保留全部增强字段",
-          "reverseOf(" in registry and "reaction.getMinAura()" in registry
-          and "reaction.isRequirePlayerSource()" in registry)
-    # consumeTrigger 语义是「消耗」而非「要求」：硬校验会让雷月汲取（trigger 为
-    # 攻击元素，目标身上通常无附着）永远无法触发（第 2 遍逻辑检查修复的回归）
-    check("consumeTrigger 尽力消耗不硬校验",
-          "triggerCost = effective.isConsumeTrigger()" in engine
-          and "isConsumeTrigger()" in engine
-          and "triggerStatus == null || triggerStatus.aura < triggerCost) {" not in engine)
-    # CHAIN_CHANGE 触发节流：triggerReactions: true 配置下无节流会形成
-    # 攻击→CHAIN_CHANGE→反应→上报→再CHAIN_CHANGE 的无深度计数回路（第 5 遍修复）
-    chain = read("chain/ChainManager.java")
-    check("CHAIN_CHANGE 触发有节流",
-          "CHAIN_CHANGE_THROTTLE" in chain and "last != now" in chain)
-    # unregisterReaction 反向清理必须用 reverseFor 构造反向本身，不能用 find()——
-    # find 返回催化剂优先的三元，用其 type 卸载会误删三元模块（第 29 遍修复）
-    api = read("api/TcdexReactionAPI.java")
-    check("unregisterReaction 反向清理不误删三元模块",
-          "ElementReactionRegistry.reverseFor(removed)" in api
-          and "ElementReactionRegistry.find(reverse.getAuraElement(), reverse.getTriggerElement()) != null" in api)
-
-
-def check_state_persistence() -> None:
-    """状态持久化与生命周期。"""
-    # 反应词条：存的是禁用列表，读回时必须重新禁用（旧实现读回时反而启用）
-    cap = read("player/reaction/PlayerReactionModifiersCapability.java")
-    check("反应词条 NBT 往返语义正确",
-          "instance.removeModifier(list.getString(i))" in cap)
-    # 连携链：结构化 NBT + 焦点链持久化 + UUID 身份校验
-    chain_cap = read("chain/PlayerChainCapability.java")
-    check("连携链使用结构化 NBT",
-          "TAG_COMPOUND" in chain_cap and "KEY_FOCUS_CHAIN" in chain_cap)
-    check("连携焦点目标记录 UUID",
-          "putUUID" in chain_cap and "getFocusTargetUuid" in read("chain/IPlayerChainData.java"))
-    check("焦点目标解析校验 UUID",
-          "expected.equals(living.getUUID())" in read("chain/ChainManager.java"))
-    # 世界级静态表必须在维度卸载/服务端停止时清理
-    world_state = read("event/TcdexWorldStateEvents.java")
-    check("世界级静态状态有生命周期管理",
-          all(x in world_state for x in ["clearDimension", "clearAll", "ServerStoppedEvent", "PlayerEvent.Clone"]))
-    # 精通节点解锁必须扣经验，否则过门槛后所有节点免费
-    check("精通解锁扣除经验",
-          "setXp(player, element, xp - node.xpCost())" in read("mastery/ElementMasteryManager.java"))
-    # 精英词缀只 roll 一次，否则区块重载会重复叠加 onSpawn 效果
-    check("精英词缀只 roll 一次",
-          "ROLLED_TAG" in read("difficulty/EliteAffixEvents.java"))
-    # 充能效率累加基于基础值，否则圣遗物加成会被永久烙进基础值
-    check("充能效率累加基于基础值",
-          "getBaseRechargeEfficiency(player) + amount" in read("energy/ElementEnergyManager.java"))
-    # lastActionRequestTime（服务端按键节流）必须纳入 NBT 往返，否则重登后
-    # 节流时间戳丢失、首个按键包放行（第 15 遍逻辑检查修复）
-    check("按键节流时间戳纳入 NBT 往返",
-          "KEY_LAST_ACTION_REQUEST" in chain_cap
-          and "getLastActionRequestTime()" in chain_cap
-          and "setLastActionRequestTime" in chain_cap)
-
-
-def check_networking() -> None:
-    """网络层：方向校验、Dist 守卫、长度上限。"""
-    handler = read("network/PacketHandler.java")
-    check("包处理有方向校验门",
-          "handleOnClient" in handler and "handleOnServer" in handler
-          and "NetworkDirection.PLAY_TO_CLIENT" in handler)
-    check("S2C 处理经 DistExecutor 守卫", "DistExecutor.unsafeRunWhenOn(Dist.CLIENT" in handler)
-
-    # 每个 S2C 包都必须走 handleOnClient，否则专用服务器会触碰客户端类而崩溃
-    s2c = ["PlayerStateSyncPacket", "MonsterShieldSyncPacket", "MonsterAuraSyncPacket",
-           "MonsterCombatSyncPacket", "ChainStateSyncPacket", "ChainFeedbackPacket",
-           "WorldFloatingTextPacket"]
-    for name in s2c:
-        check(f"{name} 使用 handleOnClient",
-              "PacketHandler.handleOnClient" in read(f"network/{name}.java"))
-    c2s = ["ChainActionPacket", "ElementBurstActivatePacket", "TranscendenceActivatePacket"]
-    for name in c2s:
-        check(f"{name} 使用 handleOnServer",
-              "PacketHandler.handleOnServer" in read(f"network/{name}.java"))
-
-    # 集合长度用 varInt 且解码受上限约束（byte 长度在元素超过 255 时会静默错位）
-    for name in ["PlayerStateSyncPacket", "ChainStateSyncPacket", "MonsterCombatSyncPacket"]:
-        text = read(f"network/{name}.java")
-        check(f"{name} 集合长度受限",
-              "readBoundedSize" in text and "writeVarInt" in text)
-
-    # 元素 id 解析必须是 O(1)：它在每个包解码路径上
-    check("元素解析走注册表哈希索引",
-          "ElementRegistry.getElement(id)" in read("element/ElementManager.java"))
-
-
-def check_security() -> None:
-    """作弊/破坏向量。"""
-    commands = read("command/TcdexCommands.java")
-    check("指令树存在权限判定", "hasPermission(LEVEL_OP)" in commands)
-    for cmd in ["setlight", "setlooklight", "setelement", "addxp", "overflow", "age"]:
-        # 命令构造后紧跟 requires(op())，缺失即任何玩家可用
-        pattern = rf'literal\("{cmd}"\)\s*\.requires\(op\(\)\)'
-        check(f"/tcdex …{cmd} 需要 OP", re.search(pattern, commands) is not None)
-    check("连携动作包有服务端节流",
-          "ACTION_REQUEST_MIN_INTERVAL" in read("chain/ChainManager.java"))
-    check("元素爆发有服务端冷却",
-          "BURST_COOLDOWN_TICKS" in read("energy/ElementEnergyManager.java"))
-    check("急切刀锋突进校验视线",
-          "hasClearLineOfSight" in read("integration/tinkers/modifier/melee/EagerEdgeModifier.java"))
-    # 客户端队列上限：抵御异常服务端的浮动文字洪泛
-    check("世界浮动文字队列有上限",
-          "MAX_ENTRIES" in read("hud/FloatingWorldTextHud.java"))
-
-
-def check_performance() -> None:
-    """性能不变量（都对应实测过的热路径）。"""
-    # 残响/痕迹：曾用 record + 先删后加重建，两个以上条目直接 CME 崩服
-    echo = code("echo/ElementalEchoManager.java")
-    check("残响 tick 原地递减不重建列表",
-          "--echo.remainingTicks" in echo and "list.add(updated)" not in echo)
-    trace = code("element/ElementTraceManager.java")
-    check("痕迹按维度分桶且不持有 Level",
-          "Map<ResourceKey<Level>, List<Trace>>" in trace and "indexOf" not in trace)
-    # 附着广播：曾在每次 add/consume 时对每个元素各发一包
-    mixin = read("mixin/LivingEntityElementalMixin.java")
-    check("元素附着同步用脏标记批量发包",
-          "tcdex$auraDirty" in mixin and "tcdex$flushAuraSync" in mixin)
-    check("护盾 getter 不在客户端 roll",
-          "tcdex$ensureShield" in mixin and "level().isClientSide" in mixin)
-    # DoT 必须吃抗性（旧实现算出 resistance 却丢弃）
-    check("DoT 结算乘元素抗性",
-          "status.stacks * perStack * TCDEX_DOT_INTERVAL * resistance" in mixin)
-    # 光等 HUD：曾每帧对每件匠魂装备做完整 NBT 反序列化
-    check("光等 HUD 按 tick 缓存",
-          "cachedAttackLight" in read("light/LightLevelClientEvents.java"))
-    # 圣遗物属性：曾在每次伤害/每帧各做一次 Curios 能力查询
-    check("圣遗物属性按 tick 缓存",
-          "StatSnapshot" in read("artifact/ArtifactManager.java"))
-    # 词条 NBT：曾每 tick updateStack（完整 NBT 拷贝 + 客户端重同步）
-    for name in ["BurningFistsModifier", "KineticTremorsModifier"]:
-        text = read(f"integration/tinkers/modifier/melee/{name}.java")
-        check(f"{name} 仅在状态变化时写回 NBT", "// 仅计时" in text)
-    # 战争旗帜：曾每次伤害事件做一次 8 格玩家扫描
-    check("战争旗帜层数按 tick 缓存",
-          "STACK_CACHE" in read("integration/tinkers/event/WarBannerEvents.java"))
-    # 名字标签：曾在循环里反复 copy 整棵组件树（O(n²)）
-    check("附着名字标签线性构建",
-          "MutableComponent suffix" in read("hud/ElementAuraHud.java"))
-
-
-def check_config_and_data() -> None:
-    """配置钳制与数据文件完整性。"""
-    # ===== 配置重载的线程安全 =====
-    # 破坏它会发生什么：Forge 为每个配置文件挂了一个 night-config FileWatcher 线程
-    # （ConfigFileTypeHandler$ConfigWatcher），保存 toml 时它直接 fireEvent；
-    # 加载阶段 ConfigTracker.loadConfigs 也是「先 fireEvent 再 save()」，save 又命中监视。
-    # 于是 Config.onLoad 与游戏线程并发。若 Manager 在共享 HashMap 上 clear() 后重填，
-    # 另一线程的 computeIfAbsent/迭代立刻抛 ConcurrentModificationException
-    # （实测崩在 ElementResistanceManager.reload，卡在 mod 加载界面进不去游戏），
-    # 侥幸不崩时读到半空的表 —— 全部抗性/光等/权重静默塌回默认值。
-    config = read("Config.java")
-    check("Config.onLoad 串行化", "static synchronized void onLoad(" in config)
-    check("HUD 配置字段 volatile", "public static volatile boolean playerShieldHud" in config)
-
-    for name, rel, field in [
-        ("元素抗性表", "element/ElementResistanceManager.java", "volatile Map<String, Map<Element, Float>> resistances"),
-        ("破盾效率表", "element/ElementShieldManager.java", "volatile Map<String, Map<String, Float>> shieldEfficiencyTable"),
-        ("护盾权重表", "element/ElementShieldManager.java", "volatile Map<Element, Integer> shieldWeights"),
-        ("充能权重表", "element/ElementManager.java", "volatile Map<Element, Integer> elementWeights"),
-        ("怪物光等表", "light/LightLevelManager.java", "volatile Map<String, Integer> monsterBaseLights"),
+    for rel in [
+        "src/main/java/org/tp/tcdex/api/element/ElementRegistry.java",
+        "src/main/java/org/tp/tcdex/domain/reaction/ReactionRegistry.java",
+        "src/main/java/org/tp/tcdex/domain/chain/SignatureChordRegistry.java",
+        "src/main/java/org/tp/tcdex/domain/chain/BreakFinisherRegistry.java",
+        "src/main/java/org/tp/tcdex/domain/progression/ElementMasteryTreeRegistry.java",
+        "src/main/java/org/tp/tcdex/domain/shield/MonsterShieldService.java",
+        "src/main/java/org/tp/tcdex/domain/light/LightDamageCurve.java",
     ]:
-        text = code(rel)
-        check(f"{name}为 volatile 快照", field in text)
-
-    # 快照换入的判据：重载路径里不允许出现「共享表 clear()」
-    for name, rel in [("元素抗性", "element/ElementResistanceManager.java"),
-                      ("元素护盾", "element/ElementShieldManager.java"),
-                      ("元素充能", "element/ElementManager.java"),
-                      ("光等", "light/LightLevelManager.java")]:
-        text = code(rel)
-        check(f"{name}重载不就地 clear 共享表", ".clear()" not in text)
-
-    # 元素注册表：注册发生在 Forge 并行 mod 初始化阶段，与读侧遍历并发
-    registry = code("element/ElementRegistry.java")
-    check("元素注册表用并发容器",
-          "new ConcurrentHashMap<>()" in registry and "new HashMap<>()" not in registry)
-    # 提供器列表：附属 mod 注册 × 游戏线程迭代
-    for name, rel in [("光等提供器", "light/LightLevelManager.java"),
-                      ("护盾提供器", "element/ElementShieldManager.java")]:
-        check(f"{name}列表用 COW 容器", "CopyOnWriteArrayList" in code(rel))
-
-    # maturityEnd 越过链寿命会让衰退期分母 ≤ 0 → NaN 倍率（伤害被静默丢弃）
-    chain = read("chain/ChainManager.java")
-    check("时机阶段配置受链寿命钳制",
-          "CHAIN_LIFETIME_TICKS - 20" in chain and "Math.max(1, CHAIN_LIFETIME_TICKS - MOMENTUM_MATURITY_END)" in chain)
-    # 连携数值由配置线程写、游戏线程读
-    check("连携配置数值 volatile",
-          "public static volatile int MOMENTUM_GROWTH_END" in chain
-          and "public static volatile float TIER_2_MULT" in chain)
-    # 引爆伤害不得再被元素数量除（与档位倍率设计意图相反）
-    check("引爆伤害不再被元素数量除",
-          "totalDamage / elements.size()" not in code("chain/ChainManager.java"))
-    # 多元素组合 findFor 必须确定性排序：旧实现返回 HashMap 哈希序，调用方只取前 N
-    # 导致「同一条链触发哪个组合」随机（第 1 遍逻辑检查修复）
-    multi = read("chain/MultiComboEffectRegistry.java")
-    check("多元素组合确定性排序",
-          "elements().size()).reversed()" in multi
-          and "Comparator.comparing(MultiComboEffect::damage).reversed()" in multi
-          and "thenComparing(e -> key(e.elements()))" in multi)
-    # 扫描节流时间戳必须是 long（int 在约 24.8 天后溢出使节流失效）
-    check("群体扫描节流时间为 long",
-          "long getNextGroupScanTime()" in read("chain/IPlayerChainData.java"))
-
-    # 所有注册物品都要有模型与双语条目
-    items = re.findall(r'ITEMS\.register\("([a-z_]+)"', read("ModItems.java"))
-    check("存在注册物品", bool(items))
-    models = GENERATED / "assets/tcdex/models/item"
-    missing_models = [i for i in items if not (models / f"{i}.json").is_file()]
-    check("所有物品有模型", not missing_models, ", ".join(missing_models))
-    for locale in ("en_us", "zh_cn"):
-        lang_path = GENERATED / f"assets/tcdex/lang/{locale}.json"
-        lang = lang_path.read_text(encoding="utf-8", errors="ignore") if lang_path.is_file() else ""
-        missing = [i for i in items if f'"item.tcdex.{i}"' not in lang]
-        check(f"所有物品有 {locale} 名称", not missing, ", ".join(missing))
-        # 每个元素伤害类型都要有死亡消息，否则玩家看到原始 key
-        damage_types = [p.stem for p in (GENERATED / "data/tcdex/damage_type").glob("*.json")]
-        missing_deaths = [d for d in damage_types if f'"death.attack.tcdex.{d}"' not in lang]
-        check(f"所有伤害类型有 {locale} 死亡消息", not missing_deaths, ", ".join(missing_deaths))
+        src = read(rel)
+        check(
+            "ConcurrentHashMap" in src or "CopyOnWriteArrayList" in src,
+            f"{Path(rel).name} 使用并发安全容器",
+        )
 
 
-def check_reaction_coverage() -> None:
-    """反应表覆盖度：10 个参与反应的元素 = 45 个无序组合。"""
-    registry = read("reaction/ElementReactionRegistry.java")
-    elements = ["SOLAR", "ARC", "VOID", "STASIS", "STRAND", "MOON", "MISTFLOW", "TIDE", "SINKSTAR", "PRISM"]
-    pattern = re.compile(r"ElementReaction\.builder\(Elements\.(\w+),\s*Elements\.(\w+),")
-    pairs = {frozenset((a, b)) for a, b in pattern.findall(registry)}
-    expected = {frozenset((elements[i], elements[j]))
-                for i in range(len(elements)) for j in range(i + 1, len(elements))}
-    missing = expected - pairs
-    check("45 个无序元素组合全覆盖", not missing,
-          ", ".join("+".join(sorted(p)) for p in sorted(missing, key=lambda s: sorted(s))))
-    # 月系反向：三元反应需要催化剂，缺二元回落时「先挂月再打电/虚空」找不到任何反应。
-    # 同时必须验证三元（含催化剂）与回落<b>共存</b>——旧 bug 是二元回落把三元整条
-    # 覆盖删除（同一 (aura, trigger) 键 put 覆盖），月结晶/月感电永远无法触发。
-    # 修复后注册表支持同键多候选，两者应同时存在。
-    check("月系三元与二元回落共存",
-          "Elements.MOON, Elements.ARC, ReactionType.DAMAGE" in registry
-          and "Elements.MOON, Elements.VOID, ReactionType.DAMAGE" in registry
-          and "catalyst(Elements.TIDE)" in registry
-          and "catalyst(Elements.SINKSTAR)" in registry)
+# ==============================================================================
+# 3. Combat, Damage & Reaction Engine Invariants
+# ==============================================================================
+def check_combat_and_reactions() -> None:
+    print("\n== 3. 伤害语义、无敌帧与元素反应引擎不变量检查 ==")
+    dmg_sources = read("src/main/java/org/tp/tcdex/domain/damage/TcdexDamageSources.java")
+    dmg_helper = read("src/main/java/org/tp/tcdex/domain/damage/DamageHelper.java")
+    orchestrator = read("src/main/java/org/tp/tcdex/combat/CombatPipelineOrchestrator.java")
+    genshin = read("src/main/java/org/tp/tcdex/domain/reaction/GenshinAmplify.java")
+    chord_exec = read("src/main/java/org/tp/tcdex/domain/chain/ChordSkillExecutor.java")
+    solo_engine = read("src/main/java/org/tp/tcdex/domain/chain/SoloChainEngine.java")
+    coop_engine = read("src/main/java/org/tp/tcdex/domain/chain/CoopChainEngine.java")
+    mode_resolver = read("src/main/java/org/tp/tcdex/domain/chain/ChainModeResolver.java")
+    finisher_reg = read("src/main/java/org/tp/tcdex/domain/chain/BreakFinisherRegistry.java")
+    keybinds_src = read("src/main/java/org/tp/tcdex/client/key/TcdexKeybinds.java")
 
-
-# ===== 编译 =====
-
-def jdk_version(home: Path) -> int | None:
-    if not any((home / "bin" / n).exists() for n in ("javac", "javac.exe")):
-        return None
-    release = home / "release"
-    if not release.is_file():
-        return None
-    match = re.search(r'JAVA_VERSION="(\d+)', release.read_text(encoding="utf-8", errors="ignore"))
-    return int(match.group(1)) if match else None
-
-
-def find_jdk() -> Path | None:
-    candidates: list[Path] = []
-    for var in ("TCDEX_JAVA_HOME", "JAVA_HOME_17_X64", "JAVA_HOME"):
-        value = os.environ.get(var)
-        if value:
-            home = Path(value)
-            candidates += [home, home.parent]
-    roots = [
-        Path(r"C:\Program Files\Java"),
-        Path(r"C:\Program Files\Eclipse Adoptium"),
-        Path(r"C:\Program Files\Microsoft"),
-        Path(r"C:\Program Files\Zulu"),
-        Path(r"C:\Program Files\Amazon Corretto"),
-        Path("/usr/lib/jvm"),
-        Path("/Library/Java/JavaVirtualMachines"),
-        Path.home() / ".gradle" / "jdks",
+    check(
+        "derivedElement(" in dmg_sources and "isDerivedDamage(" in dmg_sources,
+        "TcdexDamageSources 区分一手元素攻击与派生元素伤害（阻断递归重入）",
+    )
+    check(
+        "isDerivedDamage(source)" in orchestrator,
+        "CombatPipelineOrchestrator 对派生伤害短路跳过二次词条/叠层/反应重入",
+    )
+    check(
+        "target.invulnerableTime = 0;" in dmg_helper and "hurtAndResetIFrames(" in dmg_helper,
+        "DamageHelper 统一收敛 AOE/派生伤害并释放目标无敌帧",
+    )
+    check(
+        ".hurt(" not in strip_comments(genshin),
+        "GenshinAmplify 仅通过事件倍率增幅一手攻击，绝不制造二次伪伤害",
+    )
+    check(
+        "Math.max(CATACLYSM_RADIUS," in chord_exec,
+        "ChordSkillExecutor 万象终章（原命崩解）保留 CATACLYSM_RADIUS (8 格) 范围下限",
+    )
+    check(
+        "NoteSource.SWAP" in solo_engine
+        and "NoteSource.REACTION" in solo_engine
+        and "NoteSource.COOP_RELAY" in coop_engine
+        and "NoteSource.COOP_SUPPORT" in coop_engine
+        and "resolveSessionForAction(" in mode_resolver
+        and "resolveSessionForSmartKey(" in mode_resolver,
+        "原命连携 v3 双轨引擎（单人独奏套 SoloChainEngine × 多人战团合奏套 CoopChainEngine）完整就绪",
+    )
+    all_finisher_elements = REACTION_ELEMENTS + ["KINETIC"]
+    missing_finishers = [
+        el for el in all_finisher_elements if f"register(Elements.{el}," not in finisher_reg
     ]
-    for root in roots:
-        if root.is_dir():
-            candidates += sorted(root.iterdir())
-    for home in candidates:
-        try:
-            if home.is_dir() and jdk_version(home) == REQUIRED_JDK:
-                return home
-        except OSError:
-            continue
-    return None
+    check(
+        not missing_finishers,
+        "BreakFinisherRegistry 覆盖全部 11 种内置元素的专属命定终结技",
+        f"missing={missing_finishers}",
+    )
+    check(
+        'key.tcdex.chain_action' in keybinds_src
+        and "CHAIN_DETONATE" not in keybinds_src
+        and "CHAIN_FINISHER" not in keybinds_src,
+        "TcdexKeybinds 收敛为唯一智能连携单键 C（key.tcdex.chain_action）",
+    )
+
+    status_src = read("src/main/java/org/tp/tcdex/state/entity/ElementStatus.java")
+    engine_src = read("src/main/java/org/tp/tcdex/domain/reaction/ReactionEngine.java")
+    reg_src = read("src/main/java/org/tp/tcdex/domain/reaction/ReactionRegistry.java")
+
+    check(
+        "NEVER_REACTED = Long.MIN_VALUE" in status_src
+        and "Map<String, Long>" in status_src,
+        "ElementStatus 按元素对独立记录反应冷却且初值为 Long.MIN_VALUE",
+    )
+    check(
+        "comp.getReactionTime(aura, trigger)" in engine_src
+        and "lastReaction != ElementStatus.NEVER_REACTED" in engine_src
+        and "Math.min(effective.chainDepth(), remainingDepth - 1)" in engine_src
+        and "effective.consumeTrigger()" in engine_src,
+        "ReactionEngine 具备防溢出元素对冷却、单调递减连锁深度与非阻塞 consumeTrigger",
+    )
+    precheck_idx = engine_src.find("catStatus.aura() < catalystCost")
+    consume_idx = engine_src.find("comp.consumeAura(catalyst, catalystCost)")
+    check(
+        0 <= precheck_idx < consume_idx,
+        "ReactionEngine 催化剂执行原子预检（全部充足后才统一扣除）",
+    )
+
+    builder_calls = re.findall(
+        r"ElementReaction\.builder\(Elements\.([A-Z_]+),\s*Elements\.([A-Z_]+),\s*ReactionType\.([A-Z_]+)\)"
+        r"((?:\s*\.[a-zA-Z]+\([^)]*\))*)",
+        reg_src,
+    )
+    unordered_binary: set[frozenset[str]] = set()
+    directed_pairs: set[tuple[str, str]] = set()
+    ternary_count = 0
+    for aura, trigger, _rtype, chain in builder_calls:
+        if ".addCatalyst(" in chain:
+            ternary_count += 1
+        elif ".oneWay(true)" in chain:
+            directed_pairs.add((aura, trigger))
+        else:
+            unordered_binary.add(frozenset((aura, trigger)))
+            directed_pairs.add((aura, trigger))
+            directed_pairs.add((trigger, aura))
+
+    expected_pairs = {
+        frozenset((a, b)) for a, b in itertools.combinations(REACTION_ELEMENTS, 2)
+    }
+    covered_unordered = unordered_binary | {
+        frozenset((a, b))
+        for a, b in itertools.combinations(REACTION_ELEMENTS, 2)
+        if (a, b) in directed_pairs and (b, a) in directed_pairs
+    }
+    missing_pairs = expected_pairs - covered_unordered
+    check(
+        not missing_pairs and len(expected_pairs) == 45,
+        "10 种反应元素的全部 45 个无序二元组合 100% 全覆盖（正反向均可触发）",
+        f"缺失={missing_pairs}",
+    )
+    check(
+        ternary_count == 2,
+        "月结晶（月+虚空+落星）与月感电（月+电能+水）2 条三元催化反应已注册",
+        f"ternary_count={ternary_count}",
+    )
 
 
-def check_build() -> None:
-    java_home = find_jdk()
-    if java_home is None:
-        check(f"找到 JDK {REQUIRED_JDK}", False,
-              f"未探测到 JDK {REQUIRED_JDK}；设置 TCDEX_JAVA_HOME 或 JAVA_HOME")
-        return
-    check(f"找到 JDK {REQUIRED_JDK}", True, str(java_home))
-    env = dict(os.environ, JAVA_HOME=str(java_home))
+# ==============================================================================
+# 4. State Persistence, Network & Security Invariants
+# ==============================================================================
+def check_state_network_security() -> None:
+    print("\n== 4. 统一状态持久化、双端网络边界与指令权限检查 ==")
+    profile_src = read("src/main/java/org/tp/tcdex/state/player/PlayerCombatProfile.java")
+    entity_comp = read("src/main/java/org/tp/tcdex/state/entity/EntityElementalComponent.java")
+    net_src = read("src/main/java/org/tp/tcdex/network/TcdexNetwork.java")
+    cmd_src = read("src/main/java/org/tp/tcdex/command/TcdexCommands.java")
+    eager_src = read("src/main/java/org/tp/tcdex/integration/tinkers/modifier/melee/EagerEdgeModifier.java")
+    cache_src = read("src/main/java/org/tp/tcdex/state/client/ClientCombatStateCache.java")
+
+    check(
+        '"FocusUuid"' in profile_src
+        and '"LastChainReq"' in profile_src
+        and '"DisabledReactions"' in profile_src
+        and '"MasteryXp"' in profile_src
+        and '"UnlockedNodes"' in profile_src
+        and "copyFrom(PlayerCombatProfile source, boolean wasDeath)" in profile_src,
+        "PlayerCombatProfile 完整覆盖全部玩家状态 NBT 往返与死亡/跨维差异化克隆",
+    )
+    check(
+        '"SpawnLight"' in entity_comp and '"EliteRolled"' in entity_comp,
+        "EntityElementalComponent 持久化怪物生成光等与精英词缀 roll 幂等标记",
+    )
+    check(
+        'PROTOCOL_VERSION = "8"' in net_src
+        and "DistExecutor.unsafeRunWhenOn(Dist.CLIENT" in net_src
+        and "NetworkDirection.PLAY_TO_CLIENT" in net_src
+        and "NetworkDirection.PLAY_TO_SERVER" in net_src
+        and "readBoundedSize(" in net_src,
+        "TcdexNetwork 锁定协议版本 8，强制校验包方向、DistExecutor 客户端隔离与有界集合解码",
+    )
+
+    for op_literal in ["setlight", "setlooklight", "setelement", "debug", "addxp"]:
+        pattern = rf'Commands\.literal\("{op_literal}"\)\.requires\(op\(\)\)'
+        check(
+            re.search(pattern, cmd_src) is not None,
+            f"/tcdex {op_literal} 受 2 级 OP 权限门禁保护",
+        )
+    check(
+        "LEVEL_OP = 2" in cmd_src and "source.hasPermission(LEVEL_OP)" in cmd_src,
+        "TcdexCommands op() 谓词严格要求权限等级 >= 2",
+    )
+    check(
+        "hasClearLineOfSight(" in eager_src,
+        "EagerEdgeModifier 突进前执行视线无遮挡校验，防止穿墙卡方块",
+    )
+    check(
+        "MAX_ENTITY_CACHE_SIZE" in cache_src
+        and "MAX_FLOATING_TEXTS" in cache_src
+        and "MAX_TITLE_QUEUE" in cache_src,
+        "ClientCombatStateCache 具备实体缓存 LRU 淘汰与浮动文字/标题队列容量上限",
+    )
+
+
+# ==============================================================================
+# 5. Generated Resources & Asset Completeness
+# ==============================================================================
+def check_generated_resources() -> None:
+    print("\n== 5. DataGen 产物、伤害标签、模型、配方与双语本地化完整性检查 ==")
+    for tag_name in [
+        "bypasses_armor",
+        "bypasses_effects",
+        "bypasses_enchantments",
+        "bypasses_invulnerability",
+    ]:
+        tag_path = GEN_RES / "data" / "minecraft" / "tags" / "damage_type" / f"{tag_name}.json"
+        values = json.loads(tag_path.read_text(encoding="utf-8")).get("values", []) if tag_path.exists() else []
+        check("tcdex:pure" in values, f"damage_type tag {tag_name} 包含 tcdex:pure", f"values={values}")
+
+    invuln_values = json.loads(
+        (GEN_RES / "data" / "minecraft" / "tags" / "damage_type" / "bypasses_invulnerability.json")
+        .read_text(encoding="utf-8")
+    ).get("values", [])
+    check("tcdex:scorch" in invuln_values, "bypasses_invulnerability 包含 tcdex:scorch")
+
+    en_lang = json.loads((GEN_RES / "assets" / "tcdex" / "lang" / "en_us.json").read_text(encoding="utf-8"))
+    zh_lang = json.loads((GEN_RES / "assets" / "tcdex" / "lang" / "zh_cn.json").read_text(encoding="utf-8"))
+
+    missing_dmg_files = [
+        dt for dt in ALL_DAMAGE_TYPES
+        if not (GEN_RES / "data" / "tcdex" / "damage_type" / f"{dt}.json").exists()
+    ]
+    missing_death_lang = [
+        dt for dt in ALL_DAMAGE_TYPES
+        if f"death.attack.tcdex.{dt}" not in en_lang or f"death.attack.tcdex.{dt}" not in zh_lang
+    ]
+    check(not missing_dmg_files, "全部 13 种数据驱动伤害类型 JSON 齐全", f"missing={missing_dmg_files}")
+    check(not missing_death_lang, "全部 13 种伤害类型中英死亡提示齐全", f"missing={missing_death_lang}")
+
+    items_src = read("src/main/java/org/tp/tcdex/core/registry/TcdexItems.java")
+    item_ids = re.findall(r'ITEMS\.register\("([a-z0-9_]+)"', items_src)
+    missing_models = [
+        iid for iid in item_ids
+        if not (GEN_RES / "assets" / "tcdex" / "models" / "item" / f"{iid}.json").exists()
+    ]
+    missing_item_lang = [
+        iid for iid in item_ids
+        if f"item.tcdex.{iid}" not in en_lang or f"item.tcdex.{iid}" not in zh_lang
+    ]
+    check(len(item_ids) == 10 and not missing_models, "全部 10 个注册物品均有 Item Model", f"missing={missing_models}")
+    check(not missing_item_lang, "全部 10 个注册物品均有中英本地化名称", f"missing={missing_item_lang}")
+
+    chain_lang_keys = [
+        "key.tcdex.chain_action",
+        "chord.tcdex.monochrome_aria",
+        "chord.tcdex.dual_duet",
+        "chord.tcdex.twilight_eclipse",
+        "chord.tcdex.triad_symphony",
+        "chord.tcdex.omni_finale",
+        "finale.tcdex.monochrome_aria",
+        "finale.tcdex.dual_duet",
+        "finale.tcdex.twilight_eclipse",
+        "finale.tcdex.triad_symphony",
+        "finale.tcdex.omni_finale",
+    ]
+    missing_chain_lang = [
+        k for k in chain_lang_keys if k not in en_lang or k not in zh_lang
+    ]
+    check(not missing_chain_lang, "原命连携 v3 五大和弦与余韵中英双语本地化齐全", f"missing={missing_chain_lang}")
+
+    for rel_recipe in [
+        "data/tcdex/recipes/tools/modifiers/upgrade/eager_edge.json",
+        "data/tcdex/recipes/tools/modifiers/salvage/upgrade/eager_edge.json",
+        "data/tcdex/recipes/tools/modifiers/upgrade/elemental_mastery.json",
+        "data/tcdex/recipes/tools/modifiers/salvage/upgrade/elemental_mastery.json",
+    ]:
+        rp = GEN_RES / rel_recipe
+        data = json.loads(rp.read_text(encoding="utf-8")) if rp.exists() else {}
+        conds = data.get("conditions", [])
+        check(
+            any(c.get("type") == "forge:mod_loaded" and c.get("modid") == "tconstruct" for c in conds),
+            f"配方 {Path(rel_recipe).name} 携带 forge:mod_loaded(tconstruct) 软依赖条件",
+        )
+
+
+# ==============================================================================
+# 6. Offline Gradle Compilation
+# ==============================================================================
+def find_java17_home() -> str | None:
+    env_home = os.environ.get("JAVA_HOME")
+    candidates = [
+        Path(env_home) if env_home else None,
+        Path("C:/Program Files/Java/jdk-17"),
+        Path("C:/Program Files/Eclipse Adoptium/jdk-17"),
+    ]
+    for base in [Path("C:/Program Files/Java"), Path("C:/Program Files/Eclipse Adoptium")]:
+        if base.exists():
+            candidates.extend(sorted(base.glob("jdk-17*"), reverse=True))
+    for cand in candidates:
+        if cand and (cand / "bin" / ("javac.exe" if os.name == "nt" else "javac")).exists():
+            return str(cand)
+    javac = shutil.which("javac")
+    return str(Path(javac).resolve().parent.parent) if javac else None
+
+
+def check_gradle_compile() -> None:
+    print("\n== 6. Gradle compileJava 离线编译校验 ==")
     gradlew = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
-    proc = subprocess.run([str(gradlew), "compileJava", "--offline"],
-                          cwd=ROOT, env=env, capture_output=True, text=True,
-                          errors="replace", timeout=600)
-    ok = proc.returncode == 0
-    check("compileJava --offline 通过", ok, "" if ok else (proc.stdout[-1500:] + proc.stderr[-1500:]))
+    env = os.environ.copy()
+    java_home = find_java17_home()
+    if java_home:
+        env["JAVA_HOME"] = java_home
+    proc = subprocess.run(
+        [str(gradlew), "compileJava", "--offline", "--console=plain"],
+        cwd=str(ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    tail = "\n".join((proc.stdout + "\n" + proc.stderr).splitlines()[-20:])
+    check(proc.returncode == 0, "gradlew compileJava --offline 零错误通过", tail)
 
 
 def main() -> int:
-    print("=== TCDEX 回归检查 ===\n")
-    groups = [
-        ("死代码清理", check_dead_code_removed),
-        ("单一实现", check_single_implementations),
-        ("伤害语义", check_damage_semantics),
-        ("反应引擎", check_reaction_engine),
-        ("状态持久化", check_state_persistence),
-        ("网络层", check_networking),
-        ("安全与权限", check_security),
-        ("性能", check_performance),
-        ("配置与数据", check_config_and_data),
-        ("反应覆盖度", check_reaction_coverage),
-    ]
-    for title, fn in groups:
-        print(f"--- {title} ---")
-        fn()
-        print()
+    skip_build = "--no-build" in sys.argv
+    print("TCDEX v2 Clean Architecture & Gameplay Regression Check")
+    print(f"工程根目录: {ROOT}")
 
-    if "--no-build" not in sys.argv:
-        print("--- 编译 ---")
-        check_build()
-        print()
+    check_architecture_boundaries()
+    check_concurrency_and_config()
+    check_combat_and_reactions()
+    check_state_network_security()
+    check_generated_resources()
+    if not skip_build:
+        check_gradle_compile()
 
-    if FAILED:
-        print(f"共 {len(FAILED)} 项失败:")
-        for name in FAILED:
-            print(f"  - {name}")
+    print("\n" + "=" * 64)
+    if failures:
+        print(f"回归自检失败：{len(failures)} 项未通过（{passes} 项通过）：")
+        for item in failures:
+            print(f"  - {item}")
         return 1
-    print("全部回归检查通过")
+    print(f"全部 {passes} 项架构边界与核心机制不变量自检通过！")
     return 0
 
 

@@ -7,55 +7,48 @@ import net.minecraft.data.PackOutput;
 import net.minecraft.world.damagesource.DamageScaling;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraftforge.common.data.DatapackBuiltinEntriesProvider;
-import org.tp.tcdex.Tcdex;
-import org.tp.tcdex.damage.ModDamageSources;
+import org.tp.tcdex.core.TcdexConstants;
+import org.tp.tcdex.domain.damage.TcdexDamageTypes;
 
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 生成 TCDEX 自定义伤害类型（data/tcdex/damage_type/*.json）。
- *
- * <p>全部为 {@code scaling = when_caused_by_living_non_player, effects = hurt}；
- * 纯粹/灼烧 DoT 无疲劳（exhaustion 0），其余 0.1。</p>
+ * 生成 TCDEX 全部 13 种数据驱动伤害类型（{@code data/tcdex/damage_type/*.json}）。
  */
-public class ModDamageTypeProvider extends DatapackBuiltinEntriesProvider {
+public final class ModDamageTypeProvider extends DatapackBuiltinEntriesProvider {
 
     public static final RegistrySetBuilder BUILDER = new RegistrySetBuilder()
             .add(Registries.DAMAGE_TYPE, bootstrap -> {
-                // 纯粹伤害：无视护甲/无敌帧/魔法保护（毕业词条真伤用）
-                bootstrap.register(ModDamageSources.PURE_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.PURE,
                         new DamageType("tcdex.pure", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.0f));
-                // 动能伤害：无元素词条时匠魂武器的攻击类型
-                bootstrap.register(ModDamageSources.KINETIC_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.KINETIC,
                         new DamageType("tcdex.kinetic", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
-                // 灼烧 DoT：带 bypasses_invulnerability tag（见 ModDamageTypeTagsProvider），无视无敌帧稳定结算
-                bootstrap.register(ModDamageSources.SCORCH_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.SCORCH,
                         new DamageType("tcdex.scorch", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.0f));
-                // 元素伤害（死亡消息区分元素）
-                bootstrap.register(ModDamageSources.SOLAR_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.SOLAR,
                         new DamageType("tcdex.solar", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
-                bootstrap.register(ModDamageSources.ARC_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.ARC,
                         new DamageType("tcdex.arc", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
-                bootstrap.register(ModDamageSources.VOID_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.VOID,
                         new DamageType("tcdex.void", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
-                bootstrap.register(ModDamageSources.STASIS_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.STASIS,
                         new DamageType("tcdex.stasis", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
-                bootstrap.register(ModDamageSources.STRAND_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.STRAND,
                         new DamageType("tcdex.strand", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
-                bootstrap.register(ModDamageSources.MOON_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.MOON,
                         new DamageType("tcdex.moon", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
-                bootstrap.register(ModDamageSources.SINKSTAR_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.SINKSTAR,
                         new DamageType("tcdex.sinkstar", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
-                bootstrap.register(ModDamageSources.MISTFLOW_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.MISTFLOW,
                         new DamageType("tcdex.mistflow", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
-                bootstrap.register(ModDamageSources.TIDE_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.TIDE,
                         new DamageType("tcdex.tide", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
-                bootstrap.register(ModDamageSources.PRISM_DAMAGE_TYPE,
+                bootstrap.register(TcdexDamageTypes.PRISM,
                         new DamageType("tcdex.prism", DamageScaling.WHEN_CAUSED_BY_LIVING_NON_PLAYER, 0.1f));
             });
 
     public ModDamageTypeProvider(PackOutput output, CompletableFuture<HolderLookup.Provider> registries) {
-        super(output, registries, BUILDER, Set.of(Tcdex.MODID));
+        super(output, registries, BUILDER, Set.of(TcdexConstants.MODID));
     }
 }

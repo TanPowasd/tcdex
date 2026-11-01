@@ -5,10 +5,9 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "tcdex.refmap.json",
   "mixins": [
-    "LivingEntityElementalMixin"
+    "LivingEntityHookMixin"
   ],
-  "client": [
-  ],
+  "client": [],
   "injectors": {
     "defaultRequire": 1
   }
